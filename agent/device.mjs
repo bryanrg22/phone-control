@@ -15,6 +15,16 @@ import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
 
+// A request that failed this way never reached the runner: nothing is
+// listening at that address any more (the session was ended on the phone, the
+// runner died), or the phone is off the network. A timeout is NOT in the list:
+// a busy phone answers late and then carries on.
+const CONNECTION_GONE = new Set(['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'EHOSTDOWN', 'ENETUNREACH', 'EPIPE', 'UND_ERR_SOCKET']);
+/** The network-level code of a failed request, or null. */
+export const connectionCode = (e) => e?.cause?.code || e?.code || null;
+/** What the agent reports when the runner is gone. */
+export const lostReason = (code) => `automation on the phone stopped answering (${code}): it was ended on the phone, or the phone went out of reach`;
+
 /**
  * @param {object} o
  * @param {string} o.host        the runner's address: the phone over the tunnel, or 127.0.0.1 for a simulator
@@ -25,8 +35,10 @@ const execFileP = promisify(execFile);
 export function createDevice({ host, port, knownApps = [], onCall = null }) {
   const base = `http://${host}:${port}`;
 
-  async function call(method, path, body = null) {
-    const opts = { method, signal: AbortSignal.timeout(30000) };
+  let lastFailure = null;   // the error of the newest request, or null if it was answered
+
+  async function call(method, path, body = null, timeoutMs = 30000) {
+    const opts = { method, signal: AbortSignal.timeout(timeoutMs) };
     if (body !== null) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
     const start = Date.now();
     let status = null;
@@ -34,10 +46,12 @@ export function createDevice({ host, port, knownApps = [], onCall = null }) {
     try {
       const resp = await fetch(`${base}${path}`, opts);
       status = resp.status;
+      lastFailure = null;   // any answer at all, even a refusal, means the runner is there
       if (!resp.ok) throw new Error(`runner ${path} failed (${resp.status}): ${(await resp.text().catch(() => '')).slice(0, 150)}`);
       return resp;
     } catch (e) {
       error = e;
+      if (status === null) lastFailure = e;
       throw e;
     } finally {
       // The time to the response's headers; a body read afterwards is not in it.
@@ -57,6 +71,22 @@ export function createDevice({ host, port, knownApps = [], onCall = null }) {
 
   const device = {
     address: `${host}:${port}`,
+    /**
+     * After a request failed: is the runner itself gone? Asks once more, briefly,
+     * and only if the newest request never got through. Returns the network
+     * code (e.g. "ECONNREFUSED") or null. One refused action is not a dead
+     * phone; two refused connections in a row are. Without this the model was
+     * handed "Error: fetch failed" and kept trying: in run_mxxxdk5w02
+     * (2026-12-21) it took two more steps and then wrote its own account of
+     * what had happened.
+     */
+    async gone() {
+      if (!CONNECTION_GONE.has(connectionCode(lastFailure))) return null;
+      try { await call('GET', '/deviceInfo', null, 3000); return null; } catch (e) {
+        const code = connectionCode(e);
+        return CONNECTION_GONE.has(code) ? code : null;
+      }
+    },
     /** { widthPoints, heightPoints, widthPixels, heightPixels }, orientation-aware. */
     async info() { return (await call('GET', '/deviceInfo')).json(); },
     /** The full-resolution screenshot, as PNG bytes. */

@@ -5,6 +5,7 @@
 //   <python> <.../tunnel.py> <UDID> <phoneIP>         the tunnel helper
 //   <python> -m pymobiledevice3 remote rsd-info --rsd A P  the service map
 //   <python> -m pymobiledevice3 mounter auto-mount --rsd A P
+//   <python> -m pymobiledevice3 developer dvt launch --no-kill-existing --rsd A P <bundle id>
 //
 // Run as `node <this> <.../tunnel.py> <UDID> …`, so the process argv
 // contains "tunnel.py <UDID>" — what the supervisor's pgrep/pkill match.
@@ -45,6 +46,13 @@ async function pmd3(a) {
       process.exit(1);
     }
     process.stdout.write('DeveloperDiskImage mounted successfully\n');
+    process.exit(0);
+  }
+  // developer dvt launch --no-kill-existing --rsd A P <bundle id>: opens an app with no runner.
+  if (a[0] === 'developer' && a[1] === 'dvt' && a[2] === 'launch') {
+    const { res } = await ctrl({ op: 'dvt-launch', phone: rsd.phone, sid: rsd.sid, bundleId: a[a.length - 1], killExisting: !a.includes('--no-kill-existing') });
+    if (!res.ok) { process.stderr.write(`Traceback (most recent call last):\npymobiledevice3.exceptions.${res.error}\n`); process.exit(1); }
+    process.stdout.write(`Process launched with pid ${res.pid}\n`);
     process.exit(0);
   }
   process.stderr.write(`fake pymobiledevice3: unsupported: ${a.join(' ')}\n`);

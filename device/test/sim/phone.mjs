@@ -485,6 +485,15 @@ export class SimWorld {
       reply({ ok: true }); sock.end();
       return;
     }
+    if (req.op === 'dvt-launch') {
+      // The developer service: needs the Disk Image, not the runner.
+      if (!phone.ddiMounted) { reply({ ok: false, error: 'InvalidServiceError: the developer service is not available' }); sock.end(); return; }
+      phone.counters.dvtLaunches = (phone.counters.dvtLaunches || 0) + 1;
+      if (req.killExisting) phone.counters.appsRestarted = (phone.counters.appsRestarted || 0) + 1;
+      phone.foregroundApp = req.bundleId;
+      reply({ ok: true, pid: 2362 }); sock.end();
+      return;
+    }
     if (req.op === 'runner-start') {
       if (req.udid !== phone.udid) { reply({ ok: false, error: `device ${req.udid} not found` }); sock.end(); return; }
       // Without the Disk Image there is no testmanagerd: go-ios resolves port :0.

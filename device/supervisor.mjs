@@ -9,7 +9,7 @@
 //   --suspend        --address IP --udid ID   → stop the runner, LEAVE the tunnel warm; JSON
 //   --screen-state   --address IP --udid ID   → what the phone's own screen says (locked? Wi-Fi?); JSON
 //   --prepare-screen --address IP --udid ID   → swipe away another app's banner covering the top; JSON
-//   --launch-app ID  --address IP --udid ID   → bring an app to the front through the runner; JSON
+//   --launch-app ID  --address IP --udid ID   → bring an app to the front (through the runner, or over the tunnel if it is down); JSON
 //
 // How automation starts (docs/architecture.md has the long version):
 //   1. tunnel.py builds a CoreDevice tunnel to the phone's address. A tunnel can
@@ -668,11 +668,20 @@ async function modePrepareScreen() {
   process.stdout.write(JSON.stringify(out, null, 2) + '\n');
 }
 
-/** Bring an app to the front (the runner's /launchApp), then report what is in front. */
+/**
+ * Bring an app to the front, then report what is in front. Through the runner
+ * (its /launchApp) when it is up. When it is not — the session was ended on
+ * the phone with the volume buttons, or the runner died — through the phone's
+ * developer service over the tunnel, which needs no runner: this is how a
+ * person who stopped a task on the phone is put back in the chat that started
+ * it. `--no-kill-existing` matters: the default would restart the app.
+ * (Tried on an iPhone 15 Pro, iOS 27.3, runner down, 2026-12-22: 4.1 s.)
+ */
 async function modeLaunchApp(bundleId) {
-  const out = { runnerHealthy: true, bundleId, launched: false, foreground: null };
+  const out = { runnerHealthy: true, bundleId, launched: false, foreground: null, via: 'runner' };
+  const valid = /^[A-Za-z0-9.-]{3,200}$/.test(String(bundleId || ''));
   try {
-    if (!/^[A-Za-z0-9.-]{3,200}$/.test(String(bundleId || ''))) throw new Error('--launch-app needs a bundle id');
+    if (!valid) throw new Error('--launch-app needs a bundle id');
     await runnerPost('/launchApp', { bundleId });
     out.launched = true;
     await sleep(1.5);
@@ -681,6 +690,19 @@ async function modeLaunchApp(bundleId) {
   } catch (e) {
     if (!out.launched) out.runnerHealthy = false;
     out.error = String(e.message || e).slice(0, 160);
+  }
+  if (valid && !out.launched) {
+    try {
+      await discoverLiveTunnel();
+      if (!rsdAddress || !rsdPort || !adoptedLive) throw new Error('no live tunnel to the phone');
+      await execFileP(TUNNEL_PYTHON,
+        ['-m', 'pymobiledevice3', 'developer', 'dvt', 'launch', '--no-kill-existing', '--rsd', rsdAddress, String(rsdPort), bundleId],
+        { timeout: 30000, maxBuffer: 1024 * 1024 });
+      out.launched = true; out.via = 'tunnel';
+      out.runnerError = out.error; delete out.error;   // what is in front cannot be read without the runner: foreground stays null
+    } catch (e) {
+      out.tunnelError = String(e.stderr || e.message || e).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) || 'failed';
+    }
   }
   process.stdout.write(JSON.stringify(out, null, 2) + '\n');
 }

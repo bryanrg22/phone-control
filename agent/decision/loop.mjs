@@ -49,6 +49,7 @@ import { listElements, appOnScreen } from '../elements.mjs';
 import { executeToolCalls } from '../execute.mjs';
 import { historyLine } from '../context.mjs';
 import { taskMessage, FINAL_STEP } from '../prompt.mjs';
+import { lostReason } from '../device.mjs';
 import { candidateActions } from './candidates.mjs';
 import { decisionState, INSTRUCTIONS } from './question.mjs';
 import { escalationReason, handoffMessage, DEFAULT_THRESHOLD, STICKY_MAX } from './escalate.mjs';
@@ -135,7 +136,12 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     return check.stop;
   }
 
+  /** After a failure on the phone: if the runner is gone, the run ends here, without another model request. */
+  const lost = async (step) => { const code = await device.gone?.(); return code ? { status: 'device_lost', reason: lostReason(code), steps: step } : null; };
+
   try { await look(0); } catch (e) {
+    const out = await lost(0);
+    if (out) return out;
     log(`[observe] the first screen could not be read: ${e.message}`);
     seen = { elements: [], lines: [], signature: '', currentApp: null, keyboardUp: false, image: null, mime: null };
   }
@@ -152,6 +158,8 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     if (concluded?.done) return { status: 'completed', summary: concluded.done.summary, steps: step };
     if (concluded?.failed) return { status: 'failed', reason: concluded.failed.reason, steps: step };
     if (deviceFailed) {
+      const out = await lost(step);
+      if (out) return out;
       deviceErrorSteps += 1;
       if (deviceErrorSteps >= DEVICE_ERRORS_TO_GIVE_UP) return { status: 'device_lost', reason: `the phone stopped answering: ${deviceErrorSteps} steps in a row failed on the device`, steps: step };
     } else deviceErrorSteps = 0;
@@ -164,6 +172,8 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
         if (!entry.changed) entry.result = lastResult;
         if (stop) return { status: 'no_progress', reason: `no progress: ${stop}`, steps: step };
       } catch (e) {
+        const out = await lost(step);
+        if (out) return out;
         log(`[observe] screenshot failed: ${e.message}`);
       }
     } else { entry.changed = false; entry.result = lastResult; }

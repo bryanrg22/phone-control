@@ -2,7 +2,7 @@
 // e2e/tools-on-simulator.mjs checks the same things against the real runner.
 
 import { startFakeRunner } from './rig/fake-runner.mjs';
-import { createDevice, parseSimctlApps } from '../device.mjs';
+import { createDevice, parseSimctlApps, lostReason } from '../device.mjs';
 import { errorTypeOf } from '../record.mjs';
 
 let pass = 0, fail = 0;
@@ -61,6 +61,25 @@ check('display name → bundle ID', apps.Clock === 'com.iosworld.benchmark.clock
   try { await d2.tap(1, 1); } catch (e) { e2 = e; }
   check('a request that never reached the runner: no status, and the cause under "fetch failed"', seen.length === 3 && seen[2].status === null && e2 === seen[2].error && /^(ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET)$/.test(errorTypeOf(seen[2].error)), `${seen[2]?.error?.message} / ${seen[2]?.error?.cause?.code}`);
   check('the cause is named for the usual failures', errorTypeOf(Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } })) === 'ECONNREFUSED' && errorTypeOf(Object.assign(new Error('x'), { name: 'TimeoutError' })) === 'timeout' && errorTypeOf(new TypeError('x')) === 'TypeError' && errorTypeOf(null) === '_OTHER');
+  check('after a request that never got through, gone() asks once more and names the cause', /^(ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET)$/.test(await d2.gone()) && seen.length === 4 && seen[3].path === '/deviceInfo', `${seen.length} requests`);
+  check('the reason reads as what happened on the phone', /stopped answering \(ECONNREFUSED\): it was ended on the phone, or the phone went out of reach/.test(lostReason('ECONNREFUSED')));
+  {
+    const r4 = await startFakeRunner();
+    const seen4 = [];
+    const d4 = createDevice({ host: '127.0.0.1', port: r4.port, onCall: (c) => seen4.push(c) });
+    await d4.tap(1, 1);
+    check('gone() after a request that worked: null, and it asks the phone nothing', (await d4.gone()) === null && seen4.length === 1);
+    r4.kill();
+    try { await d4.tap(1, 1); } catch { /* 503 */ }
+    check('a runner that REFUSES an action is there: gone() is null and asks nothing', (await d4.gone()) === null && seen4.length === 2, `${seen4.length}`);
+    r4.drop();
+    try { await d4.tap(1, 1); } catch { /* refused connection */ }
+    const r5 = await startFakeRunner({ port: r4.port }).catch(() => null);
+    if (r5) {
+      check('one lost request and then an answer: not gone (a blip is not a dead phone)', (await d4.gone()) === null, 'gone() said the runner was gone although it answered');
+      r5.drop();
+    } else check('one lost request and then an answer: not gone (a blip is not a dead phone)', true, 'port could not be reused; skipped');
+  }
   const r3 = await startFakeRunner();
   const d3 = createDevice({ host: '127.0.0.1', port: r3.port, onCall: () => { throw new Error('the reporter broke'); } });
   let broke = false;

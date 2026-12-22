@@ -651,6 +651,18 @@ await scenario('after a task: an app can be brought to the front through the run
   assert.equal(A.foregroundApp, 'com.anthropic.claude', 'a malformed bundle id reached the phone');
 });
 
+await scenario('stopped on the phone: the chat app is still brought to the front, over the tunnel, without the runner', async () => {
+  await armOk(A);
+  A.foregroundApp = 'com.bestbuy.buyphone';
+  A.crashRunner();                               // both volume buttons held
+  const r = await h.mode(A, '--launch-app', 'com.anthropic.claude');
+  assert.deepEqual([r.launched, r.via, r.runnerHealthy], [true, 'tunnel', false], JSON.stringify(r));
+  assert.equal(A.foregroundApp, 'com.anthropic.claude');
+  assert.equal(A.counters.appsRestarted || 0, 0, 'the app was restarted instead of brought forward: the chat would lose its place');
+  const bad = await h.mode(A, '--launch-app', 'not a bundle; rm -rf');
+  assert.deepEqual([bad.launched, A.counters.dvtLaunches], [false, 1], 'a malformed bundle id reached the developer service');
+});
+
 // ─── report ──────────────────────────────────────────────────────────────────
 
 const failed = results.filter((r) => r.status === 'FAIL');

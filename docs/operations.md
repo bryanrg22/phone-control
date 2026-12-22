@@ -41,7 +41,9 @@ The last two need a real phone to pin down, so they do not yet have their own me
 - **After a restart** the phone is unreachable until it is unlocked once, and the first start asks for the passcode.
 - **Switching the phone off** during a task is noticed because the runner stops answering; the server then cleans up its own side.
 - **One task at a time per phone.**
-- **If the chat stops asking** about a running task for 30 seconds (15 if a check was cut off mid-wait), the server ends the task. This is what makes the Stop button in the Claude app work; holding both volume buttons on the phone stops it at once.
+- **The Stop button in the chat**: the app sends `notifications/cancelled` for the call it gave up on. The server ends that call if it is still waiting and stops the task 3 seconds later, unless another status check arrives first (a chat that cancels one call and at once makes another keeps its task). In the server log: `chat cancelled a call (request N, …)`; in the task's trace: `STOP: the chat cancelled a call`.
+- **If the chat stops asking** about a running task for 30 seconds (15 if a check's connection was cut off mid-wait), the server ends the task. This is the fallback for an app that goes away without saying so.
+- **Both volume buttons on the phone** stop it at once. The agent notices on its next request to the phone and ends without asking the model again; the task ends as `stopped`, the chat app is brought back to the front over the tunnel, and the chat's next status check says where it stopped.
 - **Every agent step goes to the journal**: `journalctl -u phone-control | grep 'run <run id> |'` shows what each step chose, by which model, and what happened, with a timestamp per line. Text only, never a screenshot; it does include what the agent read on screen and typed. `CONNECTOR_AGENT_LOG=0` in `phone-control.env` turns it off.
 
 ## Day to day

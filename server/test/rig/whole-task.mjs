@@ -16,6 +16,7 @@ import { createRunStore } from '../../src/runs.mjs';
 import { createRunRecords } from '../../src/run-record.mjs';
 import { createTaskRunner } from '../../src/task-runner.mjs';
 import { createToolApi } from '../../src/tool-api.mjs';
+import { createMcpHandler } from '../../src/mcp.mjs';
 import { startAgentProcess } from '../../src/agent-runner.mjs';
 import { startFakeRunner, tree, el } from '../../../agent/test/rig/fake-runner.mjs';
 import { startFakeModel } from '../../../agent/test/rig/fake-model.mjs';
@@ -32,13 +33,14 @@ export const CALLER = { uid: 'u1', email: 'owner@example.com', platform: 'claude
  * @param {string} [o.task]
  * @param {(ctx) => void} [o.onAgent]      called with { proc, runner, model } when the agent has started
  * @param {boolean} [o.poll]               false: the chat never checks status (it walked away)
+ * @param {(ctx) => Promise<void>} [o.chat] plays the chat in place of the status-checking loop: given { api, mcp, runId, store, runner, model, agent(), sleep }
  * @param {object} [o.limits]              task-runner limits
  * @param {object} [o.supervisor]          overrides for the scripted supervisor
  * @param {(opts) => object} [o.phone]     what the phone's status reads as when a start is asked for (default: ready)
  * @param {number} [o.maxSteps]
  * @returns everything a test needs: { root, runId, dir, view, runner, model, statusOpts, cleanup }
  */
-export async function wholeTask({ script, screen = () => tree(el('Home')), root, task = 'Set an alarm for 6:45', onAgent = null, poll = true, limits = {}, supervisor = {}, phone = null, maxSteps = 10, versionInfo = () => ({ release: '0.0.0-test', commit: 'abc123', server: 's', agent: 'a', device: 'd', stale: false }) }) {
+export async function wholeTask({ script, screen = () => tree(el('Home')), root, task = 'Set an alarm for 6:45', onAgent = null, poll = true, chat = null, limits = {}, supervisor = {}, phone = null, maxSteps = 10, versionInfo = () => ({ release: '0.0.0-test', commit: 'abc123', server: 's', agent: 'a', device: 'd', stale: false }) }) {
   const made = root === undefined;
   if (made) root = join(mkdtempSync(join(tmpdir(), 'run-records-')), 'runs');
   const state = mkdtempSync(join(tmpdir(), 'whole-task-state-'));
@@ -71,7 +73,7 @@ export async function wholeTask({ script, screen = () => tree(el('Home')), root,
     ANTHROPIC_API_KEY: `sk-ant-api03-${'TESTKEY0'.repeat(8)}`, ANTHROPIC_BASE_URL: model.url,
   };
   const startAgent = ({ run, record }) => {
-    const started = startAgentProcess({ run, store, repoRoot: REPO, driverHost: '127.0.0.1', driverPort: runner.port, provider: 'anthropic', model: 'claude-test-model', env, record, onLog: (line) => log(`agent | ${line}`) });
+    const started = startAgentProcess({ run, store, repoRoot: REPO, driverHost: '127.0.0.1', driverPort: runner.port, provider: 'anthropic', model: 'claude-test-model', env, record, deferDeviceLost: true, onLog: (line) => log(`agent | ${line}`) });
     agentProc = started.proc;
     if (onAgent) onAgent({ proc: started.proc, runner, model, store, run });
     return started;
@@ -83,7 +85,11 @@ export async function wholeTask({ script, screen = () => tree(el('Home')), root,
   const started = await api.call('run_phone_task', { task, max_steps: maxSteps }, CALLER);
   const runId = started.run_id;
   let view = null;
-  if (poll) {
+  let chatError = null;
+  if (chat) {
+    // A chat script that throws (a failed assertion) must not leave the task, and its agent, running.
+    try { await chat({ api, mcp: createMcpHandler({ api }), runId, store, runner, model, agent: () => agentProc, sleep }); } catch (e) { chatError = e; store.stop(runId, CALLER.uid); }
+  } else if (poll) {
     for (let i = 0; i < 400; i++) {
       view = await api.call('get_run_status', { run_id: runId }, CALLER);
       if (['completed', 'failed', 'stopped'].includes(view.status)) break;
@@ -94,6 +100,7 @@ export async function wholeTask({ script, screen = () => tree(el('Home')), root,
   if (!view || !['completed', 'failed', 'stopped'].includes(view.status)) view = store.get(runId, CALLER.uid);
   await runner.close().catch(() => {}); await model.close();
   rmSync(state, { recursive: true, force: true });
+  if (chatError) { if (made) rmSync(dirname(root), { recursive: true, force: true }); throw chatError; }
   return {
     root, runId, dir: root ? join(root, runId) : null, view, runner, model, statusOpts, logs, api, store, records,
     cleanup() { if (made) rmSync(dirname(root), { recursive: true, force: true }); },

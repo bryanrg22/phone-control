@@ -305,7 +305,8 @@ function describe(e, payloads) {
   }
   if (e.name === 'run.status') return [`status  ${a.from} → ${a.to}`, short(a.summary ?? a.question ?? '', n)];
   if (e.name === 'bring_up.reading') return [`server  phone is "${a.state}"`, short(a.message, n)];
-  if (e.name === 'abandoned') return ['STOPPED nobody listening', `${a.why} (${Math.round((a.ms_since_last_status_check ?? 0) / 1000)} s since the last status check)`];
+  if (e.name === 'abandoned') return [a.chat_cancelled ? 'STOPPED from the chat' : 'STOPPED nobody listening', `${a.why} (${a.chat_cancelled ? `${fmtMs(a.ms_since_chat_cancelled ?? 0)} after the chat's notice; ` : ''}${Math.round((a.ms_since_last_status_check ?? 0) / 1000)} s since the last status check)`];
+  if (e.name === 'chat.cancelled') return ['chat    STOP: the chat cancelled a call', `request ${a.request_id ?? '?'}${a.reason ? ` "${short(a.reason, 60)}"` : ''}; ${a.call_in_flight ? `${a.call_in_flight} was waiting` : 'no call was waiting'}; task ${a.run_status} at step ${a.step ?? 0}`];
   if (e.name === 'agent') return [`server  agent ${a.provider ?? ''} ${short(a.model ?? '', 60)}`, e.type === 'span' ? `exit ${a.exit_code}${a.signal ? ` (${a.signal})` : ''}` : ''];
   if (e.name.startsWith('agent.')) return [`server  agent reported ${e.name.slice(6)}`, short(omit(a, 'type'), n)];
   if (e.type === 'event') return [`server  ${e.name}`, short(a, n)];

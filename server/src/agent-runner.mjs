@@ -86,7 +86,7 @@ export function describe(tool, args = {}) {
  * Maps a parser event onto the run registry. Pure with respect to I/O — pass a
  * fake store in tests.
  */
-export function applyEvent(store, runId, event) {
+export function applyEvent(store, runId, event, { deferDeviceLost = false } = {}) {
   switch (event.type) {
     case 'step':
       return store.progress(runId, { step: event.step });
@@ -108,6 +108,9 @@ export function applyEvent(store, runId, event) {
     case 'failed':
       return store.finish(runId, { success: false, summary: event.reason || 'The task did not complete.' });
     case 'infra':
+      // With a task runner in charge, it finds out WHY (stopped on the phone,
+      // or out of reach) and words the ending; here the run is only marked.
+      if (deferDeviceLost && store.deviceLost) return store.deviceLost(runId, event.detail);
       return store.finish(runId, {
         success: false,
         summary: 'The phone connection dropped mid-task.',
@@ -172,6 +175,7 @@ export function startAgentProcess({
   run, store, repoRoot, driverHost, driverPort = 22087, provider = 'anthropic', model = null,
   askUserTimeoutSec = 300, spawnFn = nodeSpawn, env = process.env, onLine = null, extraArgs = [],
   onLog = null, record = null,
+  deferDeviceLost = false,            // leave "the phone stopped answering" for the caller to explain and end
 }) {
   const tmpDir = join(tmpdir(), `connector-run-${run.id}`);
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
@@ -212,7 +216,7 @@ export function startAgentProcess({
 
   const parser = createAgentOutputParser((event) => {
     if (span) record.event(`agent.${event.type}`, event, { parent: span.id });
-    applyEvent(store, run.id, event);
+    applyEvent(store, run.id, event, { deferDeviceLost });
   });
   const feed = (chunk) => {
     if (onLine) { try { onLine(String(chunk)); } catch { /* logging must not kill a run */ } }
@@ -244,6 +248,7 @@ export function startAgentProcess({
     parser.end();
     logLines.end();
     span?.end(code === 0 ? 'OK' : 'ERROR', { exit_code: code, signal: signal ?? null });
+    if (deferDeviceLost && store._raw(run.id)?.deviceLost) { cleanup(); return; }   // the task runner ends this one
     // The parser reports the outcome for every normal ending. Anything left
     // un-finished here died without saying so — report that honestly rather
     // than inventing a verdict.

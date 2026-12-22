@@ -161,6 +161,14 @@ export function createRunStore({ now = Date.now, newId = null, keep = 20, onChan
         // sets clientDroppedAt. src/task-runner.mjs acts on both.
         lastPolledAt: now(),
         clientDroppedAt: null,
+        // The chat told the server it cancelled a call (the Stop button sends
+        // this; the connection usually stays open, so clientDroppedAt never
+        // sees it). Cleared by the next status check.
+        clientCancelledAt: null,
+        checksInFlight: 0,         // status checks waiting on this run right now
+        // The agent reported that the phone stopped answering. The task runner
+        // finds out why (stopped on the phone, or out of reach) and ends the run.
+        deviceLost: null,
       };
       runs.set(run.id, run);
       pruneFor(uid);
@@ -201,6 +209,28 @@ export function createRunStore({ now = Date.now, newId = null, keep = 20, onChan
       if (!r) return;
       r.lastPolledAt = now();
       r.clientDroppedAt = null;
+      r.clientCancelledAt = null;
+    },
+
+    /** A status check began / ended its wait on this run. While one waits, the chat is listening. */
+    checkBegan(runId) { const r = runs.get(runId); if (r) r.checksInFlight += 1; },
+    checkEnded(runId) { const r = runs.get(runId); if (r && r.checksInFlight > 0) r.checksInFlight -= 1; },
+
+    /** The chat sent notifications/cancelled while this run was going: Stop was
+     *  pressed. Not acted on here; the task runner ends the run unless another
+     *  status check arrives first. */
+    clientCancelled(runId) {
+      const r = runs.get(runId);
+      if (r && !isTerminal(r.status)) r.clientCancelledAt = now();
+    },
+
+    /** The agent says the phone stopped answering. The run is not finished by
+     *  this: whoever owns the run's lifecycle decides what it means. */
+    deviceLost(runId, detail = null) {
+      const r = runs.get(runId);
+      if (!r || isTerminal(r.status)) return null;
+      r.deviceLost = { detail: detail ? String(detail).slice(0, 300) : null, at: now() };
+      return r;
     },
 
     /** A status check was cut off before it was answered (Stop pressed, or the

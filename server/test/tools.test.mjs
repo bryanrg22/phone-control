@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { createRunStore, matchOption, isTerminal, RUN_STATES } from '../src/runs.mjs';
 import { createAgentOutputParser, applyEvent, buildAgentArgs, describe, EVENT_PREFIX } from '../src/agent-runner.mjs';
 import {
-  createToolApi, TOOL_DEFINITIONS, HARD_MAX_STEPS, MAX_TASK_CHARS,
+  createToolApi, TOOL_DEFINITIONS, HARD_MAX_STEPS, MAX_TASK_CHARS, CANCELLED,
 } from '../src/tool-api.mjs';
 import { createMcpHandler, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp.mjs';
 import { createDeviceResolver } from '../src/device-resolver.mjs';
@@ -598,6 +598,87 @@ await ok('tools/call returns JSON in a text block and flags tool errors', async 
   assert.equal(res.result.isError, true);
   const payload = JSON.parse(res.result.content[0].text);
   assert.equal(payload.error, 'missing_task');
+});
+
+// ─── notifications/cancelled: the chat's Stop button ──────────────────────────
+
+function waitingFixture() {
+  const store = createRunStore({});
+  const devices = { status: async () => ({ ready: true, state: 'ready', address: '100.64.0.11', udid: 'U', message: 'ready' }) };
+  const logged = [];
+  const api = createToolApi({ statusWaitMs: 5000, store, devices, startRun: () => {}, log: (m) => logged.push(m) });
+  return { store, api, logged, mcp: createMcpHandler({ api }), caller: { uid: ALICE, email: 'a@b.c' } };
+}
+const cancel = (requestId, reason) => ({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId, ...(reason ? { reason } : {}) } });
+
+await ok('the abort reason the MCP layer uses is the one the tools look for', async () => {
+  let seen = null;
+  const api = { has: () => true, call: async (n, a, c) => { await new Promise((r) => c.signal.addEventListener('abort', r)); seen = c.signal.reason; return { ok: false }; }, chatCancelled: () => {} };
+  const mcp = createMcpHandler({ api });
+  const call = mcp.handle({ jsonrpc: '2.0', id: 'x', method: 'tools/call', params: { name: 'get_run_status' } }, { uid: ALICE });
+  await new Promise((r) => setTimeout(r, 20));
+  await mcp.handle({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'x' } }, { uid: ALICE });
+  await call;
+  assert.equal(seen, CANCELLED);
+});
+
+await ok('notifications/cancelled ends the status check that was waiting, at once, and notes it on the run', async () => {
+  const { mcp, api, store, caller, logged } = waitingFixture();
+  const started = await api.call('run_phone_task', { task: 't' }, caller);
+  const t0 = Date.now();
+  const waiting = mcp.handle({ jsonrpc: '2.0', id: 41, method: 'tools/call', params: { name: 'get_run_status', arguments: {} } }, caller);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(store._raw(started.run_id).checksInFlight, 1);
+  assert.equal(await mcp.handle(cancel(41, 'User requested cancellation'), caller), null, 'a notification must not be answered');
+  const res = await waiting;
+  assert.ok(Date.now() - t0 < 2000, `the cancelled check went on waiting (${Date.now() - t0} ms of 5000)`);
+  assert.equal(JSON.parse(res.result.content[0].text).error, 'cancelled');
+  const r = store._raw(started.run_id);
+  assert.ok(r.clientCancelledAt, 'the run does not know the chat cancelled');
+  assert.equal(r.clientDroppedAt, null, 'a cancel by name was filed as a lost connection');
+  assert.equal(r.checksInFlight, 0);
+  assert.ok(logged.some((l) => /chat cancelled a call \(request 41, reason "User requested cancellation"; get_run_status was waiting\)/.test(l)), logged.join(' | '));
+});
+
+await ok('a cancel that arrives just after the check was answered still marks the run (the race in run_mxxxdk5w02)', async () => {
+  const { mcp, api, store, caller } = waitingFixture();
+  const started = await api.call('run_phone_task', { task: 't' }, caller);
+  await mcp.handle(cancel(99), caller);                 // no call with that id is waiting
+  assert.ok(store._raw(started.run_id).clientCancelledAt, 'a Stop pressed between two checks was lost');
+});
+
+await ok('a fresh status check clears the cancel', async () => {
+  const { mcp, api, store, caller } = mcpFixture();
+  const started = await api.call('run_phone_task', { task: 't' }, caller);
+  await mcp.handle(cancel(1), caller);
+  assert.ok(store._raw(started.run_id).clientCancelledAt);
+  await api.call('get_run_status', {}, caller);
+  assert.equal(store._raw(started.run_id).clientCancelledAt, null);
+});
+
+await ok('a cancel from someone else, or with nothing going, touches nobody\'s task', async () => {
+  const { mcp, api, store, caller } = waitingFixture();
+  const mallory = { uid: BOB, email: 'b@b.c' };
+  assert.equal(await mcp.handle(cancel(1), caller), null);            // nothing going: harmless
+  const started = await api.call('run_phone_task', { task: 't' }, caller);
+  const waiting = mcp.handle({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'get_run_status', arguments: {} } }, caller);
+  await new Promise((r) => setTimeout(r, 300));
+  await mcp.handle(cancel(7), mallory);                                // same request id, another person
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(store._raw(started.run_id).clientCancelledAt, null, 'a stranger stopped the task');
+  assert.equal(store._raw(started.run_id).checksInFlight, 1, 'a stranger ended someone else\'s status check');
+  await mcp.handle(cancel(7), caller);
+  await waiting;
+  await mcp.handle({ jsonrpc: '2.0', method: 'notifications/cancelled' }, caller);   // no params at all: still no answer, no throw
+});
+
+await ok('a finished task is not marked by a late cancel', async () => {
+  const { mcp, api, store, caller } = waitingFixture();
+  const started = await api.call('run_phone_task', { task: 't' }, caller);
+  store.finish(started.run_id, { success: true, summary: 'done' });
+  await mcp.handle(cancel(3), caller);
+  assert.equal(store._raw(started.run_id).clientCancelledAt, null);
+  assert.equal(store.get(started.run_id, ALICE).status, 'completed');
 });
 
 await ok('a tool that throws becomes a tool error, not a protocol error', async () => {
