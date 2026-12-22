@@ -396,7 +396,7 @@ export function createConnectorApp({
           gone.abort();
         }
       });
-      const out = await mcp.handle(payload, { ...caller, signal: gone.signal });
+      const out = await mcp.handle(payload, { ...caller, signal: gone.signal, userAgent: cleanHeader(req.headers['user-agent']) });
       if (gone.signal.aborted || res.destroyed) return;
       if (out === null) { res.writeHead(202, { 'content-length': '0' }); res.end(); return; }
       sendJSON(res, 200, out, { 'mcp-protocol-version': req.headers['mcp-protocol-version'] || '2025-06-18' });
@@ -467,12 +467,26 @@ export function allowedHostCheck(publicUrl) {
   };
 }
 
+/** A header or a client's own name, made safe to print on one log line: printable ASCII, at most 120 characters. */
+export function cleanHeader(v) {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, 120);
+  return t || null;
+}
+
 export function describeRpc(payload) {
   const one = (m) => {
     const method = typeof m?.method === 'string' ? m.method : '?';
     if (method === 'tools/call') return `tools/call ${String(m?.params?.name ?? '?').slice(0, 40)}`;
     // Which protocol revision a client asks for decides what it expects of us.
-    if (method === 'initialize') return `initialize (protocol ${String(m?.params?.protocolVersion ?? '?').slice(0, 20)})`;
+    // And which program it is and what it says it can do: a Stop that is never
+    // announced is explained by the client, so its name belongs in the log.
+    if (method === 'initialize') {
+      const info = m?.params?.clientInfo;
+      const who = info && typeof info === 'object' ? `, client ${cleanHeader(info.name) || '?'} ${cleanHeader(info.version) || ''}`.trimEnd() : '';
+      const caps = m?.params?.capabilities && typeof m.params.capabilities === 'object' ? Object.keys(m.params.capabilities).slice(0, 12).map((k) => cleanHeader(k)).join(' ') : '';
+      return `initialize (protocol ${String(m?.params?.protocolVersion ?? '?').slice(0, 20)}${who}${caps ? `, can: ${caps}` : ''})`;
+    }
     // Which request the chat gave up on, and why it says so: this is the Stop button.
     if (method === 'notifications/cancelled') return `notifications/cancelled (request ${String(m?.params?.requestId ?? '?').slice(0, 40)}${typeof m?.params?.reason === 'string' ? `, "${m.params.reason.slice(0, 80)}"` : ''})`;
     return method;

@@ -265,7 +265,7 @@ export function createRunRecords({ root, now = Date.now, log = () => {}, version
         'error.type': failed ? String(error ? 'tool_failed' : (result?.error || '_OTHER')) : null,
         arguments: args,
         result: result ? { ok: result.ok, status: result.status, step: result.step, last_action: result.last_action, error: result.error, message: typeof result.message === 'string' ? result.message.slice(0, 600) : undefined, answer: result.answer } : null,
-        caller: { platform: caller.platform || null, link_id: caller.linkId || null, traceparent: caller.traceparent || null },
+        caller: { platform: caller.platform || null, link_id: caller.linkId || null, traceparent: caller.traceparent || null, user_agent: caller.userAgent || null, asked_for_progress: caller.progressToken === undefined ? null : !!caller.progressToken },
       }),
       ...(error ? { error: String(error).slice(0, 2000) } : {}),
     });

@@ -709,6 +709,20 @@ function waitingFixture() {
 }
 const cancel = (requestId, reason) => ({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId, ...(reason ? { reason } : {}) } });
 
+await ok('a tool call is handed its own request id and whether the client asked for progress, for the record', async () => {
+  const seen = [];
+  const api = { has: () => true, call: async (n, a, c) => { seen.push({ rpcId: c.rpcId, progressToken: c.progressToken, uid: c.uid }); return { ok: true }; }, chatCancelled: () => {} };
+  const mcp = createMcpHandler({ api });
+  await mcp.handle({ jsonrpc: '2.0', id: 'req-7', method: 'tools/call', params: { name: 'get_run_status', _meta: { progressToken: 'p1' } } }, { uid: ALICE });
+  await mcp.handle({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'get_run_status' } }, { uid: ALICE });
+  await mcp.handle({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'get_run_status', _meta: { progressToken: 0 } } }, { uid: ALICE });
+  assert.deepEqual(seen, [
+    { rpcId: 'req-7', progressToken: true, uid: ALICE },
+    { rpcId: 8, progressToken: false, uid: ALICE },
+    { rpcId: 9, progressToken: true, uid: ALICE },      // 0 is a valid token
+  ]);
+});
+
 await ok('the abort reason the MCP layer uses is the one the tools look for', async () => {
   let seen = null;
   const api = { has: () => true, call: async (n, a, c) => { await new Promise((r) => c.signal.addEventListener('abort', r)); seen = c.signal.reason; return { ok: false }; }, chatCancelled: () => {} };

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { createRunStore } from '../src/runs.mjs';
 import { createTaskRunner, TASK_LIMITS } from '../src/task-runner.mjs';
 import { NO_RECORD } from '../src/run-record.mjs';
-import { createToolApi } from '../src/tool-api.mjs';
+import { createToolApi, STATUS_WAIT_MS, TOOL_DEFINITIONS } from '../src/tool-api.mjs';
 import { createPrefs } from '../src/prefs.mjs';
 import { resolveModel, modelChoices, retiredNote, MODELS, SUPERSEDED, FALLBACK_DEFAULT_MODEL, providerKeyPresent, missingProviderKey } from '../src/models.mjs';
 import { buildAgentArgs, startAgentProcess, createLineSplitter, agentLogLine } from '../src/agent-runner.mjs';
@@ -709,13 +709,13 @@ await ok('the agent lost the phone but the phone answers the server: still told 
   assert.match(w.store._raw(w.run.id).summary, /^Automation stopped unexpectedly on the phone/);
 });
 
-await ok('the default leash is 30 s: a Stop pressed between two checks ends the task at 30 s of silence, not 60 (run_mvcvrrv701)', async () => {
-  assert.equal(TASK_LIMITS.abandonMs, 30 * 1000);
+await ok('the default limit is 20 s: a Stop pressed between two checks ends the task at 20 s of silence, not 30 (run_mxybyd6d01)', async () => {
+  assert.equal(TASK_LIMITS.abandonMs, 20 * 1000);
   // A clock the test sets by hand: the world() clock adds up the waits of loops
   // that run side by side, so it cannot time a threshold.
   let t = 1_000_000;
   const store = createRunStore({ now: () => t });
-  const proc = new EventEmitter(); proc.kill = (sig) => { killed.push(sig); }; const killed = [];
+  const killed = []; const proc = new EventEmitter(); proc.kill = (sig) => { killed.push(sig); };
   const runner = createTaskRunner({
     store, now: () => t, sleep: async () => { await tick(); },
     devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
@@ -727,31 +727,116 @@ await ok('the default leash is 30 s: a Stop pressed between two checks ends the 
   const last = t;
   const done = runner.start({ run, uid: UID, model: LUNA });
   for (let i = 0; i < 200; i++) await tick();
-  t = last + 29_000;                                  // 29 s of silence: still followed
+  t = last + 14_000;                                  // 14 s: the longest any chat model was measured to take (13.9 s)
   for (let i = 0; i < 200; i++) await tick();
-  assert.notEqual(store._raw(run.id).status, 'stopped', 'stopped before 30 s of silence');
-  t = last + 30_500;                                  // past 30 s
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'a chat model thinking for 14 s was taken for a Stop');
+  t = last + 19_000;                                  // 19 s of silence: still followed
   for (let i = 0; i < 200; i++) await tick();
-  assert.equal(store._raw(run.id).status, 'stopped', 'still running after 30 s of silence');
-  assert.match(store._raw(run.id).summary, /chat stopped following/);
-  assert.deepEqual(killed, ['SIGTERM']);
-  proc.emit('close', null);
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'stopped before 20 s of silence');
+  t = last + 20_500;                                  // past 20 s
+  for (let i = 0; i < 200; i++) await tick();
   await settled(done);
+  assert.equal(store._raw(run.id).status, 'stopped');
+  assert.match(store._raw(run.id).summary, /the chat stopped following it/);
+  assert.deepEqual(killed, ['SIGTERM']);
 });
 
-await ok('a 20 s gap between checks, longer than any measured, does not end a followed task', async () => {
-  const w = world({ statuses: [READY], limits: { abandonMs: TASK_LIMITS.abandonMs } });
-  const done = w.start();
-  while (w.calls.agent.length === 0) await tick();
-  w.state.listening = false;
-  const at = w.clock();
-  while (w.clock() - at < 20000) await tick();
-  w.state.listening = true;                         // the chat checks again
-  for (let i = 0; i < 20; i++) await tick();
-  assert.notEqual(w.view().status, 'stopped', 'a 20 s pause between checks was taken for a Stop');
-  w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
+// The limit and the longest wait of a status check are the same 20 s. So the
+// count must not run while a check is waiting: a chat that has been waiting on
+// one call for 20 s is following the task, not gone.
+await ok('silence is not counted while a status check is waiting, however long it waits; it is counted from when the check stopped waiting', async () => {
+  let t = 1_000_000;
+  const store = createRunStore({ now: () => t });
+  const killed = []; const proc = new EventEmitter(); proc.kill = (sig) => { killed.push(sig); };
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => ({ proc }),
+  });
+  const run = store.create({ uid: UID, task: 'open Settings', meta: { model: LUNA.id } });
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  store.polled(run.id); store.checkBegan(run.id);     // a status check arrives and waits
+  const began = t;
+  for (let i = 0; i < 200; i++) await tick();
+  t = began + 45_000;                                 // it has waited 45 s (longer than any check does)
+  for (let i = 0; i < 200; i++) await tick();
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'the task was ended while a status check was waiting on it');
+  assert.equal(store._raw(run.id).held, false, 'the phone was held while a status check was waiting');
+  store.checkEnded(run.id); store.polled(run.id);     // the check answers
+  const ended = t;
+  t = ended + 19_000;
+  for (let i = 0; i < 200; i++) await tick();
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'the silence was counted from when the check began, not from when it stopped waiting');
+  t = ended + 20_500;
+  for (let i = 0; i < 200; i++) await tick();
+  await settled(done);
+  assert.equal(store._raw(run.id).status, 'stopped');
+});
+
+// A check that waited a long time and was then cancelled or cut off must be
+// judged by what ended it, from the moment it ended. Counting from when it
+// BEGAN would call 19 s of waiting "silence" and end the task one second later
+// for the wrong reason.
+for (const [how, mark, why, graceMs] of [
+  ['cancelled by the chat (Stop)', (store, id) => store.clientCancelled(id), /Stop was pressed in the chat/, 3000],
+  ['cut off (the connection dropped)', (store, id) => store.clientDropped(id), /the chat was stopped/, 15000],
+]) {
+  await ok(`a status check that waited 19 s and was then ${how} ends the task for that reason, ${graceMs / 1000} s later`, async () => {
+    let t = 1_000_000;
+    const store = createRunStore({ now: () => t });
+    const killed = []; const proc = new EventEmitter(); proc.kill = (sig) => { killed.push(sig); };
+    const runner = createTaskRunner({
+      store, now: () => t, sleep: async () => { await tick(); },
+      devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+      supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+      startAgent: () => ({ proc }),
+    });
+    const run = store.create({ uid: UID, task: 'open Settings', meta: { model: LUNA.id } });
+    const done = runner.start({ run, uid: UID, model: LUNA });
+    store.polled(run.id); store.checkBegan(run.id);     // a check arrives and waits…
+    for (let i = 0; i < 200; i++) await tick();
+    t += 19_000;                                        // …for 19 s…
+    for (let i = 0; i < 200; i++) await tick();
+    mark(store, run.id); store.checkEnded(run.id);      // …and ends this way, with no answer given
+    const ended = t;
+    t = ended + graceMs - 1000;
+    for (let i = 0; i < 200; i++) await tick();
+    assert.notEqual(store._raw(run.id).status, 'stopped', 'the time the check spent WAITING was counted as silence');
+    t = ended + graceMs + 500;
+    for (let i = 0; i < 200; i++) await tick();
+    await settled(done);
+    assert.equal(store._raw(run.id).status, 'stopped');
+    assert.match(store._raw(run.id).summary, why);
+  });
+}
+
+await ok('a 14 s gap between checks, as long as any chat model was measured to take, does not end a followed task; the count starts again at each check', async () => {
+  let t = 1_000_000;                                 // set by hand: see the test of the default limit above
+  const store = createRunStore({ now: () => t });
+  const killed = []; const proc = new EventEmitter(); proc.kill = (sig) => { killed.push(sig); };
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => ({ proc }),
+  });
+  const run = store.create({ uid: UID, task: 'open Settings', meta: { model: LUNA.id } });
+  store.polled(run.id);
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  for (let i = 0; i < 200; i++) await tick();
+  for (let gap = 0; gap < 3; gap++) {                // three 14 s silences in a row, 42 s in all
+    t += 14_000;
+    for (let i = 0; i < 200; i++) await tick();
+    assert.notEqual(store._raw(run.id).status, 'stopped', `a 14 s pause between checks was taken for a Stop (pause ${gap + 1})`);
+    assert.equal(store._raw(run.id).held, true, 'the phone was not kept still during a 14 s silence');
+    store.polled(run.id);                            // the chat checks again
+    assert.equal(store._raw(run.id).held, false, 'the check did not let the agent carry on');
+  }
+  assert.deepEqual(killed, []);
+  store.finish(run.id, { success: true, summary: 'done' }); proc.emit('close', 0);
   await done;
-  assert.equal(w.view().status, 'completed');
+  assert.equal(store._raw(run.id).status, 'completed');
 });
 
 await ok('a task waiting for the user\'s answer is NOT treated as abandoned', async () => {
@@ -890,7 +975,7 @@ function waitingApi() {
   return { a, store, clock: () => t, advance: (ms) => { t += ms; }, caller: { uid: UID } };
 }
 
-await ok('a status check waits for progress and answers the moment something changes', async () => {
+await ok('a status check answers the moment the task begins to drive the phone (starting → running)', async () => {
   const { a, store, clock, caller } = waitingApi();
   const run = (await a.call('run_phone_task', { task: 'open Settings' }, caller)).run_id;
   const pending = a.call('get_run_status', {}, caller);
@@ -901,7 +986,7 @@ await ok('a status check waits for progress and answers the moment something cha
   assert.ok(clock() < 3000, `answered after ${clock()}ms although the run had already changed`);
 });
 
-await ok('with nothing new it answers after about ten seconds, and tells the model to call straight back', async () => {
+await ok('with nothing new it answers when its wait is over, and tells the model to call straight back', async () => {
   const { a, clock, caller } = waitingApi();
   await a.call('run_phone_task', { task: 'open Settings' }, caller);
   const r = await a.call('get_run_status', {}, caller);
@@ -909,6 +994,74 @@ await ok('with nothing new it answers after about ten seconds, and tells the mod
   assert.equal(r.status, 'starting');
   assert.match(r.next_step, /right away/);
   assert.doesNotMatch(r.next_step, /[Ww]ait a few seconds/);
+});
+
+// What ends a wait is something the chat must act on. A step is not: the Stop
+// button is only announced to the server while a check is waiting, so a check
+// that every step ended left the phone unguarded for half of a busy task.
+await ok('a new step of a RUNNING task does not end the wait: the check answers at its time, with the latest step', async () => {
+  const { a, store, clock, caller } = waitingApi();
+  const run = (await a.call('run_phone_task', { task: 'open Settings' }, caller)).run_id;
+  store.progress(run, { step: 1, lastAction: 'Opening Settings' });      // already running when the check arrives
+  const pending = a.call('get_run_status', {}, caller);
+  await tick(); await tick();
+  assert.equal(store._raw(run).checksInFlight, 1);
+  store.progress(run, { step: 2, lastAction: 'Tapping General' });
+  for (let i = 0; i < 8; i++) await tick();
+  store.progress(run, { step: 3, lastAction: 'Scrolling' });
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(store._raw(run).checksInFlight, 1, 'a step ended the wait: nothing is listening for Stop until the chat asks again');
+  const r = await pending;
+  assert.ok(clock() >= 10000 && clock() < 11000, `answered after ${clock()} ms of 10000`);
+  assert.deepEqual([r.status, r.step, r.last_action], ['running', 3, 'Scrolling'], 'the answer must carry the newest step, not the one the check began on');
+  assert.match(r.next_step, /right away/);
+});
+
+await ok('the end of the task ends the wait at once, whatever step it was on', async () => {
+  const { a, store, clock, caller } = waitingApi();
+  const run = (await a.call('run_phone_task', { task: 'open Settings' }, caller)).run_id;
+  store.progress(run, { step: 4, lastAction: 'Reading About' });
+  const pending = a.call('get_run_status', {}, caller);
+  await tick(); await tick();
+  store.finish(run, { success: true, summary: 'iOS 27.3' });
+  const r = await pending;
+  assert.ok(clock() < 3000, `the result waited ${clock()} ms to be told`);
+  assert.deepEqual([r.status, r.message], ['completed', 'iOS 27.3']);
+});
+
+await ok('a question for the person ends the wait at once', async () => {
+  const { a, store, clock, caller } = waitingApi();
+  const run = (await a.call('run_phone_task', { task: 'message Sam' }, caller)).run_id;
+  store.progress(run, { step: 2, lastAction: 'Opening Messages' });
+  const pending = a.call('get_run_status', {}, caller);
+  await tick(); await tick();
+  store.ask(run, { question: 'Which Sam?', options: ['Sam Chen', 'Sam Ortiz'] });
+  const r = await pending;
+  assert.ok(clock() < 3000, `the question waited ${clock()} ms to be asked`);
+  assert.equal(r.status, 'awaiting_answer');
+  assert.match(r.message, /Which Sam\?/);
+});
+
+await ok('before the phone is being driven, a new message for the person ("unlock your phone") ends the wait at once', async () => {
+  const { a, store, clock, caller } = waitingApi();
+  const run = (await a.call('run_phone_task', { task: 'open Settings' }, caller)).run_id;
+  store.note(run, 'Starting automation on your phone…');
+  const pending = a.call('get_run_status', {}, caller);
+  await tick(); await tick();
+  store.note(run, 'Your phone needs you: unlock it.');
+  const r = await pending;
+  assert.ok(clock() < 3000, `the person was told to unlock the phone ${clock()} ms late`);
+  assert.equal(r.status, 'starting');
+  assert.match(r.message, /unlock it/);
+});
+
+await ok('by default a status check waits 20 s, and the chat is told so', async () => {
+  assert.equal(STATUS_WAIT_MS, 20000);
+  const tool = TOOL_DEFINITIONS.find((t) => t.name === 'get_run_status');
+  assert.match(tool.description, /about 20 seconds/);
+  assert.doesNotMatch(tool.description, /10 seconds/);
+  // The chat's silence limit must leave room for the chat to ask again after a full wait.
+  assert.ok(TASK_LIMITS.abandonMs >= 15000, 'no chat model was measured silent for 15 s; a limit below that ends followed tasks');
 });
 
 await ok('repeating the same progress note does not wake a waiting status check', async () => {

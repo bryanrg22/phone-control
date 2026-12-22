@@ -138,7 +138,13 @@ export function createMcpHandler({ api, serverInfo = { name: 'phone-control', ti
         if (key) inFlight.set(key, entry);
         let result;
         try {
-          result = await api.call(name, params.arguments || {}, { ...caller, signal: controller.signal });
+          result = await api.call(name, params.arguments || {}, {
+            ...caller, signal: controller.signal,
+            // For the record: which request this was (a later notifications/cancelled
+            // names it), and whether the client asked to be sent progress.
+            rpcId: isNotification ? null : msg.id,
+            progressToken: params?._meta?.progressToken !== undefined && params?._meta?.progressToken !== null,
+          });
         } catch (e) {
           if (key && inFlight.get(key) === entry) inFlight.delete(key);
           outer?.removeEventListener?.('abort', onOuter);

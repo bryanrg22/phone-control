@@ -123,7 +123,7 @@ await ok('a task the server refused is kept beside the runs: what was asked, in 
 
 await ok('a call from the chat is filed with its real duration, and a refusal is marked as one', () => {
   const { dir, records, run, clock } = recorder();
-  records.toolCall({ runId: run.id, name: 'get_run_status', args: { run_id: run.id }, caller: { platform: 'claude', linkId: 'l1' }, start: clock.t, end: clock.t + 10000, result: { ok: true, run_id: run.id, status: 'running', step: 3, last_action: 'Tapping "Save"' } });
+  records.toolCall({ runId: run.id, name: 'get_run_status', args: { run_id: run.id }, caller: { platform: 'claude', linkId: 'l1', rpcId: 41, userAgent: 'Claude-User', progressToken: true }, start: clock.t, end: clock.t + 10000, result: { ok: true, run_id: run.id, status: 'running', step: 3, last_action: 'Tapping "Save"' } });
   records.toolCall({ runId: run.id, name: 'answer_question', args: { run_id: run.id, answer: 'x' }, caller: {}, start: clock.t, end: clock.t + 5, result: { ok: false, error: 'no_question', message: 'Nothing was asked.' } });
   const [okCall, refused] = linesOf(join(dir, 'server.jsonl')).slice(-2);
   assert.equal(okCall.name, 'tools/call get_run_status');
@@ -133,6 +133,12 @@ await ok('a call from the chat is filed with its real duration, and a refusal is
   assert.equal(okCall.attributes['gen_ai.tool.name'], 'get_run_status');
   assert.equal(okCall.attributes.result.last_action, 'Tapping "Save"');
   assert.equal(okCall.attributes.caller.platform, 'claude');
+  // Which request it was (a later notifications/cancelled names it) and which program asked.
+  assert.equal(okCall.attributes['jsonrpc.request.id'], 41);
+  assert.equal(okCall.attributes.caller.user_agent, 'Claude-User');
+  assert.equal(okCall.attributes.caller.asked_for_progress, true);
+  assert.equal(refused.attributes['jsonrpc.request.id'], null);
+  assert.equal(refused.attributes.caller.asked_for_progress, null, 'a caller that said nothing about progress must not be recorded as having declined it');
   assert.equal(refused.status, 'ERROR');
   assert.equal(refused.attributes['error.type'], 'no_question');
 });

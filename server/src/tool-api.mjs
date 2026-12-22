@@ -55,8 +55,12 @@ export const HARD_MAX_STEPS = 40;
 // again straight away rather than sleeping in between — sleeping is what made
 // the assistant's own activity indicator read "Bash", and a gap in these calls
 // is how the server notices a chat has stopped following its task.
-const POLL_HINT = 'Call get_run_status again right away — it waits for progress by itself, so do not pause or sleep in between.';
-export const STATUS_WAIT_MS = 10000;
+const POLL_HINT = 'Call get_run_status again right away — it waits by itself until there is news, so do not pause or sleep in between.';
+// How long a status check waits when nothing needs the chat. Long enough that a
+// call is nearly always waiting (20 s of every ~22: the chat takes 1.2-3.8 s to
+// ask again), short enough for clients that give up on a slow call (60 s is the
+// usual limit) and for progress to reach the chat a few times a minute.
+export const STATUS_WAIT_MS = 20000;
 
 export const TOOL_DEFINITIONS = [
   {
@@ -119,7 +123,7 @@ export const TOOL_DEFINITIONS = [
     title: 'Check how the phone task is going',
     description:
       'Returns the progress of a run: what it is doing, whether it finished, and — importantly — whether it is waiting on the user. '
-      + 'It waits up to about 10 seconds for something to change before answering, so keep calling it back-to-back with no pause in between; if you stop calling it, the task on the phone is stopped.\n'
+      + 'It answers as soon as the task finishes or needs the user, and otherwise after about 20 seconds with the progress so far, so keep calling it back-to-back with no pause in between; if you stop calling it, the task on the phone is stopped.\n'
       + 'status values: starting / running / awaiting_answer / completed / failed / stopped.\n'
       + 'If status is awaiting_answer, the response carries a question (and options, if the answer is a fixed choice). '
       + 'Put that question to the user in the chat and then call answer_question. Do not answer it yourself and do not guess.\n'
@@ -355,12 +359,25 @@ export function createToolApi({
         return { ok: false, error: 'cancelled', message: 'The status check was cancelled.' };
       };
       store.polled?.(r.run_id);
-      const seen = raw()?.rev;
+      const seen = { rev: raw()?.rev, status: raw()?.status };
       const waitable = (s) => s === 'starting' || s === 'running';
+      // What ends the wait before its time is something the chat must ACT on or
+      // pass to the person: the task finished, it needs an answer, it began to
+      // drive the phone, or (while starting) it has a new message such as
+      // "unlock your phone". A new step of a running task does not end it. The
+      // reason is the Stop button: the app can only tell us Stop was pressed
+      // while one of these calls is waiting (notifications/cancelled names a
+      // request). When every step ended the wait, a call was waiting for 47-80%
+      // of a task (twelve real tasks, 2026-12-21/22), and a press in between was
+      // only ever seen as silence (run_mxybyd6d01: automation stayed up for 35 s).
+      const news = () => {
+        const c = raw();
+        return !c || c.status !== seen.status || (c.status === 'starting' && c.rev !== seen.rev);
+      };
       const deadline = now() + statusWaitMs;
       store.checkBegan?.(r.run_id);
       try {
-        while (statusWaitMs > 0 && waitable(raw()?.status) && raw()?.rev === seen && now() < deadline) {
+        while (statusWaitMs > 0 && waitable(raw()?.status) && !news() && now() < deadline) {
           if (signal?.aborted) return cancelled();
           await sleep(250);
         }
