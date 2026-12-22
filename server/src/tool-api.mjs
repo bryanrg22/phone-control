@@ -180,6 +180,8 @@ export function createToolApi({
   // default is used, exactly as before.
   prefs = null,
   hasProviderKey = null,
+  // run-record.mjs: every call about a task is written to that task's record.
+  records = null,
   statusWaitMs = STATUS_WAIT_MS,
   now = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -270,6 +272,7 @@ export function createToolApi({
       } catch (e) {
         store.finish(run.id, { success: false, summary: 'The task could not be started.', error: e.message });
         log(`run ${run.id} failed to start: ${e.message}`);
+        records?.of(run.id).close();
         return { ok: false, error: 'start_failed', run_id: run.id, message: 'I could not start the task on the phone.' };
       }
 
@@ -392,7 +395,23 @@ export function createToolApi({
       if (!this.has(name)) {
         return { ok: false, error: 'unknown_tool', message: `No such tool: ${name}` };
       }
-      return handlers[name](args || {}, caller);
+      if (!records) return handlers[name](args || {}, caller);
+      const start = now();
+      let result = null;
+      let error = null;
+      try {
+        result = await handlers[name](args || {}, caller);
+        return result;
+      } catch (e) {
+        error = e;
+        throw e;
+      } finally {
+        // Filed under the task it was about: the one it named, started, or was told is in the way.
+        // Only the caller's own task: a run id is an argument, and anyone can type someone else's.
+        const named = result?.run_id || args?.run_id || result?.run?.run_id || null;
+        const runId = named && store._raw(named)?.uid === caller.uid ? named : null;
+        if (runId) { try { records.toolCall({ runId, name, args: args || {}, caller, start, end: now(), result, error: error ? (error.stack || error.message) : null }); } catch { /* a record must never break a call */ } }
+      }
     },
   };
 }

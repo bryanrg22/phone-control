@@ -137,7 +137,7 @@ export function createSupervisorClient({ supervisorPath, env = process.env, node
     }
   }
 
-  function startArm({ address, udid, slot }) {
+  function startArm({ address, udid, slot, logFile = null }) {
     if (inFlight.has(address)) return { started: false, alreadyRunning: true };
     // A task outranks the keep-warm job. Stop it, with any Python it started,
     // and let the bring-up redo whatever it had not finished: a tunnel it left
@@ -147,13 +147,19 @@ export function createSupervisorClient({ supervisorPath, env = process.env, node
     // decision on stderr (adopted a warm tunnel / found a ghost / rebuilt /
     // waited on the phone); thrown away, a slow or surprising start cannot be
     // explained afterwards — which is exactly what happened on 2026-10-12.
+    // A bring-up started for a task writes into that task's own record
+    // (`logFile`), and the shared log keeps one line saying where it went.
     let fd = null;
-    if (logDir) {
+    if (logDir || logFile) {
       try {
-        mkdirSync(logDir, { recursive: true });
-        const file = join(logDir, 'bringup.log');
-        appendFileSync(file, `\n=== ${new Date().toISOString()} bring-up for ${address} ===\n`);
-        fd = openSync(file, 'a');
+        if (logDir) mkdirSync(logDir, { recursive: true });
+        const shared = logDir ? join(logDir, 'bringup.log') : null;
+        const header = `\n=== ${new Date().toISOString()} bring-up for ${address} ===\n`;
+        if (logFile) {
+          appendFileSync(logFile, header);
+          if (shared) appendFileSync(shared, `${header}(written to ${logFile})\n`);
+        } else appendFileSync(shared, header);
+        fd = openSync(logFile || shared, 'a');
       } catch { fd = null; }
     }
     const child = spawnFn(node, [supervisorPath, '--once', ...ids({ address, udid }), ...(slot ? ['--slot', slot] : [])],

@@ -21,6 +21,7 @@ import { observe, describeScreen } from './observe.mjs';
 import { taskMessage, FINAL_STEP, NO_TOOL_CALL } from './prompt.mjs';
 import { historyLine } from './context.mjs';
 import { executeToolCalls } from './execute.mjs';
+import { appOnScreen } from './elements.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEVICE_ERRORS_TO_GIVE_UP = 4;     // consecutive steps in which the device itself failed
@@ -39,7 +40,7 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
     await autoAllowNotifications(step);
     const obs = await observe(device);
     screen = obs.screen;
-    recorder.observation({ step, image: obs.image, elements: obs.elements });
+    recorder.observation({ step, image: obs.image, elements: obs.elements, app: appOnScreen(obs.hierarchy) });
     // The first screen is not counted, as before the restructure: progress is
     // measured from the screen after the first action.
     const check = step === 0 ? { nudge: null, stop: null } : progress.observe(obs.signature);
@@ -67,11 +68,12 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
     // ── the model ──
     emit('thinking');
     const start = Date.now();
+    const spanId = recorder.started(`chat ${model.model}`, { step, kind: 'CLIENT' });
     let result;
     try {
       result = await model.complete({ messages: context.messages, tools: toolDefs, onlyTools: final ? ['taskComplete', 'taskFailed'] : null });
     } catch (e) {
-      recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, error: e });
+      recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, error: e, spanId });
       if (e.nonRecoverable) {
         log(`[model] ${e.message}`);
         return { status: 'errored', reason: e.message, steps: step };
@@ -79,7 +81,7 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
       log(`[model] request failed, step lost: ${e.message}`);
       continue;
     }
-    recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, result });
+    recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, result, spanId });
     const msg = result.message;
     if (msg.content) log(`[model] ${msg.content.slice(0, 300)}`);
     const calls = msg.tool_calls || [];

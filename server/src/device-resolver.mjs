@@ -75,7 +75,7 @@ export function createDeviceResolver({
    * belongs on the phone only while an agent is actually driving it. Only
    * the code path that is about to run a task passes `start`.
    */
-  async function status(uid, { start = false } = {}) {
+  async function status(uid, { start = false, logFile = null } = {}) {
     const base = resolve(uid);
     switch (base.state) {
       case 'not_enrolled':
@@ -90,7 +90,7 @@ export function createDeviceResolver({
         break;
     }
 
-    if (inspect) return preflight(base, start);
+    if (inspect) return preflight(base, start, logFile);
 
     const probed = await probe(base.address, runnerPort);
     if (probed.ready) {
@@ -124,7 +124,7 @@ export function createDeviceResolver({
   const reportedFailures = new Map();
 
   /** Status from the host's own measurements, starting a bring-up if allowed. */
-  async function preflight(base, start) {
+  async function preflight(base, start, logFile = null) {
     const raw = await inspect({ address: base.address, udid: base.udid });
     const d = describePhoneState(raw);
     const where = { address: base.address, udid: base.udid };
@@ -155,7 +155,8 @@ export function createDeviceResolver({
       if (!startArm) {
         return { ready: false, state: 'needs_wake', ...where, message: `${d.state === 'needs_attention' ? '' : `${d.message} `}This server is set not to start automation by itself.` };
       }
-      startArm({ address: base.address, udid: base.udid, slot: base.slot });
+      // logFile: where this bring-up's own account goes (a task's record), when the caller has one.
+      startArm({ address: base.address, udid: base.udid, slot: base.slot, ...(logFile ? { logFile } : {}) });
       return { ready: false, state: 'waking', ...where, message: 'Starting automation on your phone. This can take up to a minute; ask me again in a few seconds.' };
     }
     return { ready: false, state: d.state, ...where, message: d.message };

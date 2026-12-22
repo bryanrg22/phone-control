@@ -8,6 +8,9 @@
 //     in $TMPDIR/agent-user-response.json; with one directory per run, runs on
 //     a host serving several people cannot answer each other's questions.
 //  2. --run-id, stamped into the agent's record of the run.
+//  3. The task's record (run-record.mjs), when there is one: the agent writes
+//     its own record into the task's folder and joins the task's trace
+//     (TRACEPARENT); its events and every line of its log are filed there too.
 //
 // The agent reports what it is doing as one JSON event per line on standard
 // output, prefixed `@agent-event ` (agent/protocol.mjs); everything else it
@@ -168,14 +171,17 @@ export function createLineSplitter(onLine) {
 export function startAgentProcess({
   run, store, repoRoot, driverHost, driverPort = 22087, provider = 'anthropic', model = null,
   askUserTimeoutSec = 300, spawnFn = nodeSpawn, env = process.env, onLine = null, extraArgs = [],
-  onLog = null,
+  onLog = null, record = null,
 }) {
   const tmpDir = join(tmpdir(), `connector-run-${run.id}`);
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
 
-  // The full record of a run (every screenshot, every model request) only when
-  // the operator asks for it: on a real phone it holds the person's screen.
+  // The agent's full record of a run (every screenshot, every model request)
+  // goes into the task's record when there is one; without one, only where the
+  // operator asked for it (AGENT_TRACE_DIR). On a real phone it holds the
+  // person's screen.
   const traceRoot = env.AGENT_TRACE_DIR || null;
+  const traceDir = record?.on ? record.file('agent') : (traceRoot ? join(traceRoot, run.id) : null);
   const args = buildAgentArgs({
     agentPath: join(repoRoot, 'agent', 'agent.mjs'),
     task: run.task,
@@ -186,18 +192,28 @@ export function startAgentProcess({
     driverPort,
     runId: run.id,
     askUserTimeoutSec,
-    traceDir: traceRoot ? join(traceRoot, run.id) : null,
+    traceDir,
     extraArgs,
   });
+
+  // The span is opened BEFORE the process exists, so an agent that never
+  // starts, or never exits, still shows. The arguments carry no secret: keys
+  // reach the agent through the environment, which is not recorded.
+  const span = record?.on ? record.start('agent', { provider, model, argv: args.slice(2), trace_dir: traceDir }) : null;
+  const traceparent = span ? record.traceparent(span.id) : null;
 
   const proc = spawnFn(process.execPath, args, {
     cwd: repoRoot,
     // TMPDIR is the isolation seam (see header): each run answers questions
     // through a file in its own private directory.
-    env: { ...env, TMPDIR: tmpDir },
+    env: { ...env, TMPDIR: tmpDir, ...(traceparent ? { TRACEPARENT: traceparent } : {}) },
   });
+  if (span) record.event('agent.spawned', { pid: proc.pid ?? null }, { parent: span.id });
 
-  const parser = createAgentOutputParser((event) => applyEvent(store, run.id, event));
+  const parser = createAgentOutputParser((event) => {
+    if (span) record.event(`agent.${event.type}`, event, { parent: span.id });
+    applyEvent(store, run.id, event);
+  });
   const feed = (chunk) => {
     if (onLine) { try { onLine(String(chunk)); } catch { /* logging must not kill a run */ } }
     parser.feed(chunk);
@@ -209,19 +225,25 @@ export function startAgentProcess({
   // onLog gets the agent's log one whole line at a time (a chunk can end
   // mid-line): what it chose each step, by which model, with what probability,
   // and what happened. No screenshots ever reach standard error.
-  const logLines = createLineSplitter((line) => { if (onLog && line.trim()) { try { onLog(line); } catch { /* logging must not kill a run */ } } });
+  const logLines = createLineSplitter((line) => {
+    if (!line.trim()) return;
+    if (span) record.appendLog('agent.log', line);              // whole, however long
+    if (onLog) { try { onLog(line); } catch { /* logging must not kill a run */ } }
+  });
   proc.stderr?.on('data', (chunk) => {
     if (onLine) { try { onLine(String(chunk)); } catch { /* logging must not kill a run */ } }
     logLines.feed(chunk);
   });
 
   proc.on('error', (e) => {
+    span?.end('ERROR', { 'error.type': e.code || 'spawn_failed' }, e.message);
     store.finish(run.id, { success: false, summary: 'The agent could not be started.', error: e.message });
     cleanup();
   });
-  proc.on('close', (code) => {
+  proc.on('close', (code, signal) => {
     parser.end();
     logLines.end();
+    span?.end(code === 0 ? 'OK' : 'ERROR', { exit_code: code, signal: signal ?? null });
     // The parser reports the outcome for every normal ending. Anything left
     // un-finished here died without saying so — report that honestly rather
     // than inventing a verdict.

@@ -21,7 +21,7 @@
 // here if automation was really up when the agent started.
 
 import assert from 'node:assert/strict';
-import { spawn, execFile } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
@@ -34,6 +34,7 @@ import { createHarness, waitFor, sleep } from '../device/test/sim/harness.mjs';
 import { run as phonectl } from '../server/bin/phonectl.mjs';
 import { fingerprint, serverFiles, deviceFiles } from '../server/src/version.mjs';
 import { loadDevices, saveDevices } from '../server/src/devices.mjs';
+import { listRuns, readRun } from '../server/src/run-trace.mjs';
 
 const execFileP = promisify(execFile);
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,6 +54,7 @@ const info = await fetch(base + '/deviceInfo').catch((e) => ({ ok: false, status
 if (!info.ok) { emit('infra', { detail: 'the runner did not answer: ' + info.statusText }); process.exit(43); }
 emit('step', { step: 1, total: Number(flag('--max-steps')), elapsed: '0.1' });
 console.error('--- Step 1/' + flag('--max-steps') + ' ---');
+console.error('[given] trace=' + process.env.TRACEPARENT + ' record=' + flag('--trace-dir'));
 console.error('[model] open_settings: Open the Settings app (p=1, confidence 1)');
 emit('action', { tool: 'openApp', args: { appName: 'Settings' } });
 await post('/launchApp', { bundleId: 'com.apple.Preferences' });
@@ -203,9 +205,11 @@ try {
   });
 
   let firstTunnel;
+  let firstRun;
   await ok('a task: automation starts, the agent runs, the answer comes back, the screen is handed back, automation is put down', async () => {
     const started = await tool('run_phone_task', { task: 'open Settings' });
     assert.ok(started.run_id, JSON.stringify(started));
+    firstRun = started.run_id;
     const done = await untilFinal(started.run_id);
     assert.equal(done.status, 'completed', JSON.stringify(done));
     assert.match(done.summary, /Opened Settings\. model=gpt-6-luna provider=openai/);
@@ -290,6 +294,57 @@ try {
   await ok('the server kept a log of what it did', async () => {
     const log = readFileSync(join(dir, 'var', 'logs', 'server.log'), 'utf8');
     assert.match(log, /run_phone_task|run [a-z0-9_]+/i);
+  });
+
+  await ok('each task left its own record on the server: what was asked, every server step, the bring-up\'s own account, the agent\'s log', async () => {
+    const runs = join(dir, 'var', 'runs');
+    // A task is reported finished before its clean-up ends (task-runner.mjs), and it is
+    // closed on record only after the clean-up: wait for the last one's.
+    await waitFor(() => { const all = listRuns(runs); return all.length > 0 && all.every((r) => r.closed); }, 'every task to be closed on record', 30000);
+    const rows = listRuns(runs);
+    const first = rows.find((r) => r.run_id === firstRun);
+    assert.ok(first, `no record of the first task among ${rows.length}: ${rows.map((r) => r.run_id).join(' | ')}`);
+    assert.equal(first.task, 'open Settings');
+    assert.equal(first.status, 'completed');
+    assert.equal(first.closed, true, 'the task was never closed on record');
+    const rec = join(runs, first.run_id);
+    const head = JSON.parse(readFileSync(join(rec, 'run.json'), 'utf8'));
+    assert.equal(head.user, EMAIL);
+    assert.equal(head.model, 'gpt-6-luna');
+    assert.match(head.server.server, /^[0-9a-f]{12}$/, 'the record does not say which code ran');
+    const steps = readFileSync(join(rec, 'server.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const ended = steps.filter((r) => r.record === 'span').map((r) => r.name);
+    for (const want of ['tools/call run_phone_task', 'tools/call get_run_status', 'bring_up', 'screen_state', 'prepare_screen', 'agent', 'return_to_app', 'suspend', 'phone_task']) assert.ok(ended.includes(want), `no "${want}" step in the record: ${ended.join(', ')}`);
+    assert.ok(steps.some((r) => r.name === 'bring_up.reading' && r.attributes.state === 'waking'), 'the wait for automation is not on record');
+    // The real supervisor's own narration of THIS bring-up, in this task's folder.
+    const bringup = readFileSync(join(rec, 'bringup.log'), 'utf8');
+    assert.match(bringup, new RegExp(`=== .* bring-up for ${A.ip.replaceAll('.', '\\.')} ===`));
+    assert.ok(bringup.split('\n').filter((l) => l.trim()).length > 2, `the supervisor wrote nothing into the task's bring-up log:\n${bringup}`);
+    // The real server gave the agent the task's trace and the folder for its record.
+    const agentLog = readFileSync(join(rec, 'agent.log'), 'utf8');
+    assert.ok(agentLog.includes('--- Step 1/25 ---'));
+    assert.ok(agentLog.includes(`[given] trace=00-${head.trace_id}-`), `the agent was not handed the task's trace:\n${agentLog}`);
+    assert.ok(agentLog.includes(`record=${join(rec, 'agent')}`), 'the agent was not told where to write its record');
+    // The stand-in agent writes no record of its own. The reader must say exactly that, and nothing else.
+    const report = readRun(rec, { now: Date.now() + 10 * 60 * 1000 });
+    assert.deepEqual(report.damage, []);
+    assert.deepEqual(report.gaps, ['The agent was started but left no record of its own (no agent/ folder): no model requests, tool calls or screens.']);
+    // Every task, not just the first: the ones that failed before the agent started too.
+    assert.ok(rows.some((r) => r.status === 'failed'), 'no failed task on record');
+    assert.ok(rows.every((r) => r.closed), `not closed: ${rows.filter((r) => !r.closed).map((r) => `${r.run_id} ${r.status}`).join(', ')}`);
+  });
+
+  await ok('phonectl shows the list and one task\'s trace, and its exit code carries the verdict', async () => {
+    const env = { ...process.env, PHONE_CONTROL_STATE_DIR: join(dir, 'var') };
+    const cli = (...args) => spawnSync(process.execPath, [join(REPO, 'server', 'bin', 'phonectl.mjs'), ...args], { env, encoding: 'utf8' });
+    const list = cli('runs');
+    assert.equal(list.status, 0, list.stderr);
+    assert.ok(list.stdout.includes(firstRun), list.stdout);
+    const trace = cli('trace', firstRun);
+    assert.equal(trace.status, 1, `the stand-in agent leaves no record, so the verdict is "incomplete" (exit 1); got ${trace.status}\n${trace.stdout}${trace.stderr}`);
+    assert.match(trace.stdout, /server {2}bring_up/);
+    assert.match(trace.stdout, /RECORD: INCOMPLETE/);
+    assert.equal(cli('trace', 'run_nope').status, 2);
   });
 } finally {
   server.kill('SIGTERM');

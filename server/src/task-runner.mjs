@@ -22,6 +22,8 @@
 //
 // Everything is injected, so the whole state machine is tested without a phone.
 
+import { NO_RECORD } from './run-record.mjs';
+
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const TASK_LIMITS = {
@@ -47,6 +49,7 @@ export function createTaskRunner({
   store, devices, supervisor, startAgent,
   log = () => {}, sleep = sleepMs, now = Date.now, limits = {},
   returnApp = null,                  // bundle id to bring forward when a task ends, e.g. the Claude app
+  records = null,                    // run-record.mjs: each step below is written to the task's record
 }) {
   if (!store || !devices || !supervisor || typeof startAgent !== 'function') {
     throw new Error('createTaskRunner requires { store, devices, supervisor, startAgent }');
@@ -54,6 +57,7 @@ export function createTaskRunner({
   const L = { ...TASK_LIMITS, ...limits };
   const terminal = (run) => ['completed', 'failed', 'stopped'].includes(store._raw(run.id)?.status);
   const fail = (run, summary, error) => store.finish(run.id, { success: false, summary, error: error || null });
+  const recordOf = (run) => records?.of(run.id) || NO_RECORD;
 
   /**
    * Has the chat that asked for this gone away? Null while it is still there.
@@ -77,6 +81,8 @@ export function createTaskRunner({
       const why = abandoned(run);
       if (why) {
         log(`run ${run.id}: ${why}`);
+        const r = store._raw(run.id);
+        recordOf(run).event('abandoned', { why, ms_since_last_status_check: r ? now() - r.lastPolledAt : null, status_check_cut_off: !!r?.clientDroppedAt, agent_running: !!getProc() });
         store.finish(run.id, { success: false, summary: why, error: 'abandoned by client', status: 'stopped' });
         const proc = getProc();
         if (proc) { try { proc.kill('SIGTERM'); } catch { /* already gone */ } }
@@ -86,11 +92,14 @@ export function createTaskRunner({
   }
 
   /** Phase 1: get the runner up, narrating what the phone needs meanwhile. */
-  async function bringUp(run, uid) {
+  async function bringUp(run, uid, rec = NO_RECORD, span = null) {
     const deadline = now() + L.startTimeoutMs;
+    // The bring-up's own account (the supervisor's stderr) goes into the task's record.
+    const opts = rec.on ? { start: true, logFile: rec.file('bringup.log') } : { start: true };
     for (;;) {
       if (terminal(run)) return null;                       // the user said stop while we were starting
-      const s = await devices.status(uid, { start: true });
+      const s = await devices.status(uid, opts);
+      rec.event('bring_up.reading', { ready: !!s.ready, state: s.state, message: s.message, detail: s.detail }, span ? { parent: span.id } : {});
       if (s.ready) return s;
       if (s.state !== 'waking' && s.state !== 'waiting_on_phone') {
         fail(run, s.message, `could not start: ${s.state}`);
@@ -106,12 +115,13 @@ export function createTaskRunner({
   }
 
   /** Phase 4: is the phone still in a state the agent can work with? */
-  async function watch(run, device, proc) {
+  async function watch(run, device, proc, rec = NO_RECORD) {
     let down = 0; let locked = 0;
     while (!terminal(run)) {
       await sleep(L.watchEveryMs);
       if (terminal(run)) return;
       const st = await supervisor.inspect(device);
+      rec.event('watch.runner', st ? { runner_healthy: !!st.runnerHealthy, phone_net: st.phoneNet ?? null, ended_on_device: !!st.lastSession?.endedOnDevice } : { reading: null });
       if (st && !st.runnerHealthy) {
         down += 1;
         if (down >= L.misses) {
@@ -129,6 +139,7 @@ export function createTaskRunner({
       }
       if (st) down = 0;
       const screen = await supervisor.screenState(device);
+      rec.event('watch.screen', screen ? { locked: screen.locked ?? null } : { reading: null });
       if (screen && screen.locked === true) {
         locked += 1;
         if (locked >= L.misses) {
@@ -150,13 +161,16 @@ export function createTaskRunner({
     // From the first moment: if the chat goes quiet, the task ends — whether it
     // is still starting automation or already driving the phone.
     const client = watchClient(run, () => proc);
+    const rec = recordOf(run);
     try {
       store.note(run.id, 'Starting automation on your phone…');
-      device = await bringUp(run, uid);
+      device = await rec.span('bring_up', {}, (span) => bringUp(run, uid, rec, span), {
+        result: (d) => (d ? { address: d.address, udid: d.udid } : { status: 'ERROR', error: 'automation did not come up' }),
+      });
       if (!device) return;
       runnerWasUp = true;
 
-      const screen = await supervisor.screenState(device);
+      const screen = await rec.span('screen_state', {}, () => supervisor.screenState(device));
       if (screen && screen.locked === true) {
         fail(run, 'Your phone is locked. Unlock it and ask me again.', 'locked at start');
         return;
@@ -166,17 +180,18 @@ export function createTaskRunner({
       // Clear the top of the screen BEFORE the agent looks at it: the Claude
       // app's own "Claude's reply" banner sits there, over the back buttons,
       // until someone swipes it away. A fixed gesture, not the agent's call.
-      const prep = await supervisor.prepareScreen?.(device);
+      const prep = await rec.span('prepare_screen', {}, () => supervisor.prepareScreen?.(device));
       if (prep?.bannerFound) log(`run ${run.id}: banner "${prep.text}" over the screen — ${prep.cleared ? 'swiped away' : 'could NOT be cleared'} (${prep.swipes} swipe(s))`);
       if (terminal(run)) return;
 
       store.note(run.id, `Working on your phone with ${model.label}…`);
-      ({ proc } = startAgent({ run, device, model }));
+      ({ proc } = startAgent({ run, device, model, record: rec }));
       const ended = new Promise((resolve) => { proc.once('close', resolve); proc.once('error', resolve); });
-      await Promise.race([ended, watch(run, device, proc), client]);
+      await Promise.race([ended, watch(run, device, proc, rec), client]);
       await Promise.race([ended, sleep(5000)]);             // let a killed agent actually exit
     } catch (e) {
       log(`run ${run.id}: task runner error: ${e?.message || e}`);
+      rec.event('task_runner.error', { message: String(e?.message || e), stack: String(e?.stack || '').slice(0, 4000) });
       fail(run, 'Something went wrong on the server while running the task.', String(e?.message || e).slice(0, 200));
     } finally {
       // Leave the user where their answer is — unless the task was meant to
@@ -184,7 +199,9 @@ export function createTaskRunner({
       const meta = store._raw(run.id)?.meta || {};
       if (returnApp && runnerWasUp && meta.whenDone !== 'stay') {
         try {
-          const back = await supervisor.launchApp?.(device, returnApp);
+          const back = await rec.span('return_to_app', { app: returnApp }, () => supervisor.launchApp?.(device, returnApp), {
+            result: (b) => (b ? { status: b.launched ? 'OK' : 'ERROR', result: b, error: b.launched ? null : 'the app could not be brought forward' } : { result: null }),
+          });
           if (back) log(`run ${run.id}: returned to ${returnApp} (${back.launched ? `front: ${back.foreground}` : 'could not'})`);
         } catch { /* returning is a courtesy; it must never block the cleanup below */ }
       }
@@ -193,10 +210,11 @@ export function createTaskRunner({
       if (where?.address) {
         // A bring-up still in flight would finish AFTER this cleanup and put the
         // banner back with no task to own it. Stop it first.
-        try { if (await supervisor.cancelArm?.(where)) log(`run ${run.id}: cancelled a bring-up that was still in flight`); } catch { /* nothing in flight */ }
-        try { await supervisor.suspend(where); log(`run ${run.id}: automation put down`); } catch (e) { log(`run ${run.id}: SUSPEND FAILED — banner may be showing: ${e?.message || e}`); }
+        try { if (await rec.span('cancel_bring_up', {}, () => supervisor.cancelArm?.(where))) log(`run ${run.id}: cancelled a bring-up that was still in flight`); } catch { /* nothing in flight */ }
+        try { await rec.span('suspend', {}, () => supervisor.suspend(where)); log(`run ${run.id}: automation put down`); } catch (e) { log(`run ${run.id}: SUSPEND FAILED — banner may be showing: ${e?.message || e}`); }
       }
       if (!terminal(run)) fail(run, 'The task ended without a result.', 'no terminal state');
+      rec.close();
     }
   }
 
@@ -212,7 +230,8 @@ export function createTaskRunner({
     start(ctx) {
       const before = lanes.get(ctx.uid);
       if (before) store.note(ctx.run.id, 'Finishing the previous task on your phone…');
-      const done = (before || Promise.resolve()).then(() => (terminal(ctx.run) ? null : runTask(ctx)));
+      // A task stopped while it waited its turn never runs; its record is closed here.
+      const done = (before || Promise.resolve()).then(() => (terminal(ctx.run) ? recordOf(ctx.run).close() : runTask(ctx)));
       done.catch((e) => log(`run ${ctx.run.id}: unhandled: ${e?.message || e}`));
       const lane = done.catch(() => {}).finally(() => { if (lanes.get(ctx.uid) === lane) lanes.delete(ctx.uid); });
       lanes.set(ctx.uid, lane);
