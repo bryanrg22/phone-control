@@ -53,7 +53,7 @@ evals/phone-agent/start-runner.sh <UDID it printed>         # leave running
 ```bash
 export OPENAI_API_KEY=…   ANTHROPIC_API_KEY=…    # the judge and the apps need OpenAI; each model needs its own key
 node evals/phone-agent/run.mjs --udid <UDID> --models openai:gpt-6-luna --tasks clock-001        # one task first
-node evals/phone-agent/run.mjs --udid <UDID> --models anthropic:claude-opus-5-5,openai:gpt-6-astra --tasks all
+node evals/phone-agent/run.mjs --udid <UDID> --models anthropic:claude-opus-5-6,openai:gpt-6.3-astra --tasks all
 node evals/phone-agent/run.mjs --udid <UDID> --models … --tasks single_app --trials 3              # a category, repeated
 node evals/phone-agent/run.mjs --judge-only evals/results/phone-agent/<run>                       # re-score
 ```

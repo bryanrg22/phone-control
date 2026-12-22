@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // run.mjs — the phone agent on iOSWorld's apps and tasks, scored by iOSWorld's judge.
 //
-//   node evals/phone-agent/run.mjs --models anthropic:claude-opus-5-5 --tasks clock-001 --udid <sim> --driver-port 22187
-//   node evals/phone-agent/run.mjs --models anthropic:claude-opus-5-5,openai:gpt-6-astra --tasks all
+//   node evals/phone-agent/run.mjs --models anthropic:claude-opus-5-6 --tasks clock-001 --udid <sim> --driver-port 22187
+//   node evals/phone-agent/run.mjs --models anthropic:claude-opus-5-6,openai:gpt-6.3-astra --tasks all
 //   node evals/phone-agent/run.mjs --tasks single_app --trials 3 ...       a category: single_app | multi_app | memory
 //   node evals/phone-agent/run.mjs --judge-only <run folder>               re-score without re-running
 //

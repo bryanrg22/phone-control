@@ -20,13 +20,21 @@
 // Annotations (title + readOnlyHint/destructiveHint) are required by BOTH
 // directories, so they are part of the definition, not decoration.
 
-import { resolveModel, modelChoices, missingProviderKey, MODELS } from './models.mjs';
+import { resolveModel, retiredNote, modelChoices, missingProviderKey, MODELS } from './models.mjs';
 
-// Several models share a family name (GPT-6.1 Sol, GPT-6 Sol, GPT-5.6 Sol).
-// Without this sentence assistants asked "which Sol?" instead of acting on
-// "from now on use Sol" (connector evals, 2026-10-15: Claude Fable 5.1 and
-// Sonnet 5.5 asked; GPT-6 Luna picked the older GPT-6 Sol).
-const BARE_NAMES = 'A family name on its own ("Sol", "Sonnet", "Opus") means the newest model of that family: pass the name as the user said it, and do not ask which one. "Jev" and "Decisions" are hybrids: a fast decision model chooses most steps and GPT-6 Luna takes the hard ones.';
+// When the menu held several models of a family (GPT-6.1 Sol, GPT-6 Sol,
+// GPT-5.6 Sol), assistants without the first sentence asked "which Sol?"
+// instead of acting on "from now on use Sol" (connector evals, 2026-10-15:
+// Claude Fable 5.1 and Sonnet 5.5 asked; GPT-6 Luna picked the older GPT-6 Sol).
+// The menu now offers one model per family, and the sentence stays: people
+// still say the bare name. The second sentence is for a version remembered
+// from an older menu (models.mjs, SUPERSEDED): it is accepted, so the assistant
+// should pass it, not refuse it for not being among the choices. It names no
+// older model, so none is advertised. (A version this server never offered is
+// still answered with unknown_model and the list, as any unknown name is.)
+const BARE_NAMES = 'A family name on its own ("Sol", "Sonnet", "Opus") means the newest model of that family: pass the name as the user said it, and do not ask which one. '
+  + 'If the user names an older version of a model listed here, pass that as they said it too: a version this server used to offer runs on the listed model in its place, and the result says so. '
+  + '"Jev" and "Decisions" are hybrids: a fast decision model chooses most steps and GPT-6 Luna takes the hard ones.';
 
 // A task is a brief for an agent that sees nothing of the chat. It was capped
 // at 500 characters with "say the goal in one sentence": Claude Opus 5.6 writes
@@ -224,6 +232,13 @@ export function createToolApi({
     return store.list(uid, 1)[0] || null;
   }
 
+  // The default as the status answer reports it: always the model that will
+  // really run, with a note when what the user had chosen is no longer offered.
+  const defaultModelFields = (m) => {
+    const note = retiredNote(m);
+    return { default_model: m.id, ...(note ? { default_model_note: `The user's default model ${note}` } : {}) };
+  };
+
   const handlers = {
     async get_phone_status(_args, { uid }) {
       // Read-only, as its annotation promises: this never starts automation.
@@ -237,7 +252,7 @@ export function createToolApi({
         automation_running: s.ready === true,
         state: s.state,
         message: s.message,
-        ...(prefs ? { default_model: prefs.modelFor(uid) } : {}),
+        ...(prefs ? defaultModelFields(prefs.resolvedFor(uid)) : {}),
         // Which code answered. Lets "is this the latest version?" be read off
         // the tool result instead of taken on trust (src/version.mjs).
         ...(versionInfo ? { server: versionInfo() } : {}),
@@ -256,9 +271,12 @@ export function createToolApi({
 
       // Decide the model BEFORE touching the phone: a typo or a missing key
       // must not flash the automation banner and then fail.
+      // A model that is no longer offered, named here or stored as the user's
+      // default, is not an error: the one offered in its place runs, and the
+      // answer says so (models.mjs, SUPERSEDED).
       let model = null;
       if (prefs) {
-        model = resolveModel(args?.model ? args.model : prefs.modelFor(uid));
+        model = args?.model ? resolveModel(args.model) : prefs.resolvedFor(uid);
         if (!model) {
           return { ok: false, error: 'unknown_model', message: `I do not know a model called "${String(args?.model).slice(0, 60)}". The choices are: ${modelChoices()}.` };
         }
@@ -303,12 +321,20 @@ export function createToolApi({
       }
 
       log(`run ${run.id} started for ${email || uid}: ${task.slice(0, 80)}`);
+      // `model` is always the one really driving the phone. When the one asked
+      // for is no longer offered: said outright if the user named it just now,
+      // in passing if it is their stored default (it comes with every task
+      // until they choose a new default).
+      const note = retiredNote(model);
+      const named = !!args?.model;
       return {
         ok: true,
         run_id: run.id,
         status: 'starting',
         ...(model ? { model: model.id } : {}),
-        message: `Started on the phone${model ? ` with ${model.label}` : ''}: "${echoTask(task)}". ${POLL_HINT}`,
+        ...(note ? { replaced_model: model.retired.id, model_note: named ? note : `The user's default model ${note}` } : {}),
+        message: `Started on the phone${model ? ` with ${model.label}` : ''}: "${echoTask(task)}". `
+          + `${note ? (named ? `Tell the user: ${note} ` : `(Their default model ${note}) `) : ''}${POLL_HINT}`,
       };
     },
 
@@ -393,8 +419,14 @@ export function createToolApi({
         if (missing) {
           return { ok: false, error: 'model_unavailable', message: `${m.label} cannot be used yet: there is no ${missing} API key set up on the server.` };
         }
+        // What is stored is the model on the menu, never the retired name.
         prefs.setModel(uid, m.id);
-        return { ok: true, default_model: m.id, message: `From now on I will use ${m.label} on your phone.` };
+        const note = retiredNote(m);
+        return {
+          ok: true, default_model: m.id,
+          ...(note ? { replaced_model: m.retired.id, model_note: note } : {}),
+          message: `From now on I will use ${m.label} on your phone.${note ? ` Tell the user: ${note}` : ''}`,
+        };
       },
     } : {}),
 

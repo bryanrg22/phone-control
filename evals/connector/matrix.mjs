@@ -2,7 +2,7 @@
 // matrix.mjs — the connector evals for several models at once, then the comparison.
 //
 //   node evals/connector/matrix.mjs                         the newest models of each company
-//   node evals/connector/matrix.mjs --models claude-opus-5-5,gpt-6.1-sol --trials 3 --cases hitl
+//   node evals/connector/matrix.mjs --models claude-opus-5-6,gpt-6.2-sol --trials 3 --cases hitl
 //   node evals/connector/matrix.mjs --dry-run               what would run, and the preflight
 //
 // Each model runs as its own run.mjs process, in parallel (each trial has its
@@ -26,13 +26,20 @@ const REPO = join(HERE, '..', '..');
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : d; };
 
-// The newest model of each family, as of 2026-10-16.
-export const NEWEST = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna'];
+// The newest model of each family, as of 2026-12-21 (ids from the providers'
+// model pages; each answered a request that day). These are the ASSISTANTS
+// under test. No matrix has been run with this list yet: the baselines under
+// evals/baselines/ are of the models it held before (Fable 5.1, Opus 5.5,
+// Sonnet 5.5, Astra 6, Sol 6.1). GPT-6.1 Terra, new on the phone's menu, was
+// never in this list; add it with --models.
+export const NEWEST = ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'];
 const models = (opt('models', '') || '').split(',').filter(Boolean);
 const list = models.length ? models : NEWEST;
 const effort = opt('effort', 'high');
 const trials = opt('trials', '3');
 const cases = opt('cases', null);
+// The simulated user and the judges are the measuring instruments, so they do
+// NOT move with the list above (see run.mjs): still GPT-6.1 Sol, which OpenAI serves.
 const userModel = opt('user-model', 'gpt-6.1-sol');
 const dryRun = argv.includes('--dry-run');
 

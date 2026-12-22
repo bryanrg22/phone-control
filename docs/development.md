@@ -102,7 +102,9 @@ SIM_DEVICE_DIR=/tmp/device-broken npm run test:lifecycle
 
 ## Adding a model
 
-Add a line to `MODELS` in `server/src/models.mjs` with its provider. Mark it `verified` only after it has driven a real phone through a task. The provider's API key goes in `keys.env`. A hybrid entry also names the agent's model spec (`agentModel`), its extra flags (`agentArgs`) and every provider whose key it needs (`keys`); see `hybrid-decisions` and `hybrid-jev`.
+Add a line to `MODELS` in `server/src/models.mjs` with its provider. Mark it `verified` only after it has driven a real phone through a task. The provider's API key goes in `keys.env`. Add its price to `evals/lib/prices.mjs`, and check that the provider accepts what the agent sends: `node scripts/check-models.mjs <id>` makes one small paid request with an image and a tool, through the agent's own adapter, and sends the tool's result back.
+
+The menu holds one model per family. When a newer one replaces a model, move the old line to `SUPERSEDED` in the same file, pointing at its replacement, rather than deleting it: people have the old id stored as their default, and it must keep working. Keep its price in `prices.mjs`, so that old records still price. The tests in `server/test/task-runner.test.mjs` list every id the menu has held. A hybrid entry also names the agent's model spec (`agentModel`), its extra flags (`agentArgs`) and every provider whose key it needs (`keys`); see `hybrid-decisions` and `hybrid-jev`.
 
 ## Building the runner and go-ios
 

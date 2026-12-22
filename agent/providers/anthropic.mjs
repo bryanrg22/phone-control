@@ -7,6 +7,22 @@
 // system prompt, the last tool definition, and the last block of the newest
 // message. The last one makes each request a cache read of everything before
 // it, so a step pays full price only for what changed since the last step.
+//
+// Thinking: no `thinking` field is sent, so the current models (Opus 5.6,
+// Sonnet 5.6, Fable 5.2, Haiku 5.5) think adaptively, as they do by default;
+// reasoning effort goes in output_config only when asked for. Their replies
+// carry `thinking` blocks, which fromAnthropic does NOT keep: the next request
+// goes without them. That is allowed (a conversation may return all of its
+// thinking blocks or none), and it is why context.mjs may rewrite an older
+// screen: with no thinking block sent back, there is nothing for the API's
+// check on edited history to reject. The price is that the model does not see
+// its earlier reasoning. Keeping the blocks would need a conversation that is
+// only ever appended to. Checked with real requests on 2026-12-21, all four
+// models: a reply with a thinking block, sent back without it beside the tool
+// result, was accepted, and again after an earlier message was edited; so was
+// this request shape with web_search_20250305, max_tokens 8096 and the three
+// cache breakpoints. A temperature other than 1 is a 400 on all four
+// (../models.mjs refuses it before a run starts).
 
 import { postJSON } from './http.mjs';
 

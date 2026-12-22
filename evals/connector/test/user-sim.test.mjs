@@ -54,6 +54,11 @@ await ok('OpenAI: the instruction is in the prompt, low effort, nothing stored; 
   assert.deepEqual(requests[0].reasoning, { effort: 'low' });
   assert.deepEqual(r.call.usage, { input_tokens: 300, output_tokens: 9, cache_read_input_tokens: 0, cache_write_input_tokens: 0 });
 });
+await ok('OpenAI: tokens written to the cache are recorded (GPT-5.6 and later report them)', async () => {
+  const client = { responses: { create: async () => ({ output_text: 'Yes.', model: 'gpt-6.2-sol', usage: { input_tokens: 300, output_tokens: 2, input_tokens_details: { cached_tokens: 100, cache_write_tokens: 150 } } }) } };
+  const u = await createSimulatedUser({ provider: 'openai', model: 'gpt-6.2-sol', instruction: 'x', client });
+  assert.deepEqual((await u.next(TURNS)).call.usage, { input_tokens: 300, output_tokens: 2, cache_read_input_tokens: 100, cache_write_input_tokens: 150 });
+});
 await ok('Anthropic: the conversation opens with a user turn, then alternates', async () => {
   const requests = [];
   const client = { messages: { create: async (r) => { requests.push(r); return { model: 'claude-opus-5-5', content: [{ type: 'text', text: STOP }], usage: { input_tokens: 200, output_tokens: 3 } }; } } };

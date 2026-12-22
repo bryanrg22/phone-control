@@ -4,31 +4,46 @@
 // chat model only decides to call these tools. This list is what a run may ask
 // for; each entry names the provider whose key the agent needs.
 //
-// "verified" = ran this agent against the real phone (screen reading + tool
-// calls) on the date given. The rest exist on the provider's model list and are
-// known to the project. Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1, GPT-6.1 Sol,
-// GPT-6 Astra and GPT-6 Luna completed an iOSWorld task on a simulator through
-// this agent on 2026-10-15 (evals/phone-agent); a real phone is the next check.
+// The menu offers ONE model per family, its newest (ids, release dates and
+// prices read on each provider's own pages on 2026-12-21; prices are in
+// evals/lib/prices.mjs). Older members are not offered but are still
+// understood: see SUPERSEDED below.
+//
+// What has been checked, and what has not:
+//  • "verified" = this agent ran against the REAL phone with that exact id
+//    (screen reading + tool calls) on the date given. Only GPT-6 Luna has that
+//    (2026-10-12). The Claude that had it, Sonnet 5, is no longer offered, so
+//    no Claude and no Gemini on this menu has driven a real phone.
+//  • On a simulator: GPT-6 Luna and Claude Haiku 5.5 completed an iOSWorld task
+//    through this agent on 2026-10-15 (evals/phone-agent).
+//  • Answered through this project's adapter, nothing more (one request with an
+//    image and a tool to call, then the tool's result sent back, on 2026-12-21;
+//    scripts/check-models.mjs): GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra,
+//    Claude Opus 5.6, Claude Sonnet 5.6, Claude Fable 5.2 (and Luna and Haiku
+//    again). None of these six has run a task, on a simulator or a phone.
+//  • Not called at all: Gemini Helium and Gemini Neon. Their ids are from
+//    Google's model page; no Gemini key was at hand on 2026-12-21. Run
+//    `node scripts/check-models.mjs gemini-helium gemini-4-neon` where the key is.
+// A new id gets a `verified` date only when it has driven a real phone
+// (server/test/task-runner.test.mjs lists the ids that may carry one).
 
 export const MODELS = {
-  // A bare family name ("Sonnet", "Sol") is an alias of the family's newest
-  // member; older members stay reachable by version ("Sonnet 5", "Sol 6").
+  // A bare family name ("Sonnet", "Sol", "Flash") is an alias of the family's
+  // one member here, its newest.
   'gpt-6-luna':             { provider: 'openai',    label: 'GPT-6 Luna',        aliases: ['luna', 'luna 6', 'gpt 6 luna'], verified: '2026-10-12' },
-  'gpt-6.1-sol':            { provider: 'openai',    label: 'GPT-6.1 Sol',       aliases: ['sol', 'sol 6.1', 'gpt 6.1 sol'] },
-  'gpt-6-astra':            { provider: 'openai',    label: 'GPT-6 Astra',       aliases: ['astra'] },
-  'gpt-6-sol':              { provider: 'openai',    label: 'GPT-6 Sol',         aliases: ['sol 6', 'gpt 6 sol'] },
-  'gpt-5.6-luna':           { provider: 'openai',    label: 'GPT-5.6 Luna',      aliases: ['luna 5.6'] },
-  'gpt-5.6-terra':          { provider: 'openai',    label: 'GPT-5.6 Terra',     aliases: ['terra'] },
-  'gpt-5.6-sol':            { provider: 'openai',    label: 'GPT-5.6 Sol',       aliases: ['sol 5.6'] },
-  'claude-opus-5-5':        { provider: 'anthropic', label: 'Claude Opus 5.5',   aliases: ['opus', 'claude opus', 'opus 5.5'] },
-  'claude-sonnet-5-5':      { provider: 'anthropic', label: 'Claude Sonnet 5.5', aliases: ['sonnet', 'claude sonnet', 'sonnet 5.5'] },
-  'claude-haiku-5-5':       { provider: 'anthropic', label: 'Claude Haiku 5.5',  aliases: ['haiku', 'claude haiku'] },
-  'claude-fable-5-1':       { provider: 'anthropic', label: 'Claude Fable 5.1',  aliases: ['fable', 'claude fable', 'fable 5.1'] },
-  'claude-sonnet-5':        { provider: 'anthropic', label: 'Claude Sonnet 5',   aliases: ['sonnet 5'], verified: '2026-10-12' },
-  'claude-opus-5':          { provider: 'anthropic', label: 'Claude Opus 5',     aliases: ['opus 5'] },
-  'claude-fable-5':         { provider: 'anthropic', label: 'Claude Fable 5',    aliases: ['fable 5'] },
-  'gemini-3.6-flash':       { provider: 'gemini',    label: 'Gemini 3.6 Flash',  aliases: ['gemini', 'flash', 'gemini flash'] },
-  'gemini-3.1-pro-preview': { provider: 'gemini',    label: 'Gemini 3.1 Pro',    aliases: ['gemini pro'] },
+  'gpt-6.2-sol':            { provider: 'openai',    label: 'GPT-6.2 Sol',       aliases: ['sol', 'sol 6.2'] },
+  'gpt-6.1-terra':          { provider: 'openai',    label: 'GPT-6.1 Terra',     aliases: ['terra', 'terra 6.1'] },
+  'gpt-6.3-astra':          { provider: 'openai',    label: 'GPT-6.3 Astra',     aliases: ['astra', 'astra 6.3'] },
+  'claude-opus-5-6':        { provider: 'anthropic', label: 'Claude Opus 5.6',   aliases: ['opus', 'claude opus', 'opus 5.6'] },
+  'claude-sonnet-5-6':      { provider: 'anthropic', label: 'Claude Sonnet 5.6', aliases: ['sonnet', 'claude sonnet', 'sonnet 5.6'] },
+  'claude-haiku-5-5':       { provider: 'anthropic', label: 'Claude Haiku 5.5',  aliases: ['haiku', 'claude haiku', 'haiku 5.5'] },
+  'claude-fable-5-2':       { provider: 'anthropic', label: 'Claude Fable 5.2',  aliases: ['fable', 'claude fable', 'fable 5.2'] },
+  // Gemini 4 models are named after elements. Helium is the fast one (the
+  // Flash tier's successor), Neon the strong one (the Pro tier's), so "Flash"
+  // and "Gemini Pro" mean these. Carbon, Google's strongest and dearest, is
+  // not offered: one fast and one strong Gemini is the menu.
+  'gemini-helium':          { provider: 'gemini',    label: 'Gemini Helium',     aliases: ['gemini', 'helium', 'flash', 'gemini flash'] },
+  'gemini-4-neon':          { provider: 'gemini',    label: 'Gemini Neon',       aliases: ['neon', 'gemini pro'] },
   // Hybrids (agent/decision/escalate.mjs): a decision model chooses each step,
   // and GPT-6 Luna, with the screenshot and the full tools, takes over when the
   // choice is a conclusion, typing, unsure or stuck, keeping control until it
@@ -47,6 +62,36 @@ export const MODELS = {
                               agentModel: 'typesafe:jev-latest+openai:gpt-6-luna', agentArgs: ['--escalation-mode', 'sticky'], keys: ['openai', 'typesafe'] },
 };
 
+// Older members of the families above. They are NOT offered: none of this
+// reaches the menu text or the tools' descriptions. They are still understood,
+// because people have one stored as their default (prefs.mjs), servers have one
+// as CONNECTOR_DEFAULT_MODEL, and a chat passes ids and names from memory. Each
+// resolves to its family's member on the menu (`by`), never to an error and
+// never to another family, and the answer says which model is really used.
+// The first block is everything this menu has ever offered, under the names it
+// accepted then (a version it had no short name for gets one in the same
+// form, "astra 6"); the second, versions it never offered that a chat may
+// still name. A bare family name is not here: it belongs to the menu.
+export const SUPERSEDED = {
+  'gpt-6.1-sol':            { by: 'gpt-6.2-sol',       label: 'GPT-6.1 Sol',       aliases: ['sol 6.1'] },
+  'gpt-6-sol':              { by: 'gpt-6.2-sol',       label: 'GPT-6 Sol',         aliases: ['sol 6'] },
+  'gpt-5.6-sol':            { by: 'gpt-6.2-sol',       label: 'GPT-5.6 Sol',       aliases: ['sol 5.6'] },
+  'gpt-5.6-terra':          { by: 'gpt-6.1-terra',     label: 'GPT-5.6 Terra',     aliases: ['terra 5.6'] },
+  'gpt-6-astra':            { by: 'gpt-6.3-astra',     label: 'GPT-6 Astra',       aliases: ['astra 6'] },
+  'gpt-5.6-luna':           { by: 'gpt-6-luna',        label: 'GPT-5.6 Luna',      aliases: ['luna 5.6'] },
+  'claude-opus-5-5':        { by: 'claude-opus-5-6',   label: 'Claude Opus 5.5',   aliases: ['opus 5.5'] },
+  'claude-opus-5':          { by: 'claude-opus-5-6',   label: 'Claude Opus 5',     aliases: ['opus 5'] },
+  'claude-sonnet-5-5':      { by: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.5', aliases: ['sonnet 5.5'] },
+  'claude-sonnet-5':        { by: 'claude-sonnet-5-6', label: 'Claude Sonnet 5',   aliases: ['sonnet 5'] },
+  'claude-fable-5-1':       { by: 'claude-fable-5-2',  label: 'Claude Fable 5.1',  aliases: ['fable 5.1'] },
+  'claude-fable-5':         { by: 'claude-fable-5-2',  label: 'Claude Fable 5',    aliases: ['fable 5'] },
+  'gemini-3.6-flash':       { by: 'gemini-helium',     label: 'Gemini 3.6 Flash',  aliases: ['flash 3.6'] },
+  'gemini-3.1-pro-preview': { by: 'gemini-4-neon',     label: 'Gemini 3.1 Pro',    aliases: ['gemini pro 3.1'] },
+
+  'gpt-6.2-astra':          { by: 'gpt-6.3-astra',     label: 'GPT-6.2 Astra',     aliases: ['astra 6.2'] },
+  'gemini-3.8-flash':       { by: 'gemini-helium',     label: 'Gemini 3.8 Flash',  aliases: ['flash 3.8'] },
+};
+
 export const FALLBACK_DEFAULT_MODEL = 'gpt-6-luna';
 
 export const PROVIDER_KEY_ENV = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY', typesafe: 'TYPESAFE_API_KEY' };
@@ -60,16 +105,25 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').t
  * agentArgs any further agent flags, keys every provider whose key it needs.
  * A bare family name resolves to its newest member, which is what someone
  * saying "Luna" means.
+ *
+ * The id or name of a model that is no longer offered (SUPERSEDED) resolves
+ * to the model offered in its place, with `retired: { id, label }` naming what
+ * was asked for, so the caller can say which model is really being used.
  */
 export function resolveModel(input) {
   const want = norm(input);
   if (!want) return null;
-  for (const [id, m] of Object.entries(MODELS)) {
-    if (norm(id) === want || norm(m.label) === want || m.aliases.some((a) => norm(a) === want)) {
-      return { id, provider: m.provider, label: m.label, agentModel: m.agentModel || id, agentArgs: m.agentArgs || [], keys: m.keys || [m.provider] };
-    }
-  }
+  const named = (id, m) => norm(id) === want || norm(m.label) === want || m.aliases.some((a) => norm(a) === want);
+  const offered = (id) => { const m = MODELS[id]; return { id, provider: m.provider, label: m.label, agentModel: m.agentModel || id, agentArgs: m.agentArgs || [], keys: m.keys || [m.provider] }; };
+  // The menu first: a name it offers never means an older model.
+  for (const [id, m] of Object.entries(MODELS)) if (named(id, m)) return offered(id);
+  for (const [id, old] of Object.entries(SUPERSEDED)) if (named(id, old)) return { ...offered(old.by), retired: { id, label: old.label } };
   return null;
+}
+
+/** What to tell the person when the model they named is no longer offered; null otherwise. */
+export function retiredNote(model) {
+  return model?.retired ? `${model.retired.label} is no longer offered here; ${model.label} is used in its place.` : null;
 }
 
 export const modelChoices = () => Object.entries(MODELS).map(([id, m]) => `${m.label} (${id})`).join(', ');

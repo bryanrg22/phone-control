@@ -33,6 +33,11 @@ console.log('Anthropic Messages API:');
   check('an empty assistant turn gets placeholder text (the API rejects empty ones)', toAnthropic([{ role: 'assistant', content: null }]).messages[0].content[0].text === '(no response)');
   const back = fromAnthropic({ content: [{ type: 'text', text: 'Done.' }, { type: 'tool_use', id: 't1', name: 'taskComplete', input: { summary: 'ok' } }] });
   check('a reply becomes the loop\'s assistant message', back.content === 'Done.' && back.tool_calls[0].function.name === 'taskComplete' && JSON.parse(back.tool_calls[0].function.arguments).summary === 'ok');
+  // The current models answer with thinking blocks (seen in real replies, 2026-12-21). None is kept, so none
+  // is sent back: a conversation may return all of them or none, and "none" is what lets context.mjs edit old turns.
+  const thought = fromAnthropic({ content: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'tool_use', id: 't2', name: 'tap', input: { x: 1, y: 2 } }] });
+  const resent = toAnthropic([{ role: 'user', content: 'go' }, thought, { role: 'tool', tool_call_id: 't2', name: 'tap', content: 'ok' }]).messages;
+  check('a thinking block in a reply is not kept, and the next request carries none', thought.content === null && thought.tool_calls.length === 1 && !JSON.stringify(resent).includes('thinking') && resent[1].content[0].type === 'tool_use');
 }
 
 console.log('OpenAI Responses API:');
@@ -88,16 +93,19 @@ console.log('the request path:');
   const srv = await server((req, res, body) => {
     seen = { headers: req.headers, body };
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ id: 'msg_1', model: 'claude-opus-5-5-20261001', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name: 'tap', input: { x: 1, y: 2 } }], usage: { input_tokens: 100, output_tokens: 7, cache_read_input_tokens: 900, cache_creation_input_tokens: 50 } }));
+    res.end(JSON.stringify({ id: 'msg_1', model: 'claude-opus-5-6', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name: 'tap', input: { x: 1, y: 2 } }], usage: { input_tokens: 100, output_tokens: 7, cache_read_input_tokens: 900, cache_creation_input_tokens: 50 } }));
   });
   process.env.ANTHROPIC_BASE_URL = srv.url;
-  const m = createAnthropic({ model: 'claude-opus-5-5', apiKey: 'k' });
+  const m = createAnthropic({ model: 'claude-opus-5-6', apiKey: 'k' });
   const r = await m.complete({ messages: CONVO, tools: [{ name: 'tap', description: 'Tap', parameters: { type: 'object', properties: {} } }, { name: 'taskComplete', description: 'Done', parameters: { type: 'object', properties: {} } }] });
   delete process.env.ANTHROPIC_BASE_URL;
   check('input tokens include the cached ones (OTel GenAI)', r.usage.input_tokens === 1050 && r.usage.cache_read_input_tokens === 900 && r.usage.cache_write_input_tokens === 50);
-  check('the model that answered is kept', r.responseModel === 'claude-opus-5-5-20261001' && r.responseId === 'msg_1');
-  check('the exact request and response are returned for the record', r.raw.request.model === 'claude-opus-5-5' && r.raw.response.id === 'msg_1');
+  check('the model that answered is kept', r.responseModel === 'claude-opus-5-6' && r.responseId === 'msg_1');
+  check('the exact request and response are returned for the record', r.raw.request.model === 'claude-opus-5-6' && r.raw.response.id === 'msg_1');
   check('no effort is sent unless asked for', !('output_config' in seen.body));
+  // The current models refuse a thinking budget, disabled thinking and a temperature other than 1; none is sent unasked.
+  check('no thinking setting and no temperature are sent', !('thinking' in seen.body) && !('temperature' in seen.body));
+  check('the tool choice is "auto", the only one every current model accepts', seen.body.tool_choice?.type === 'auto');
   check('the system prompt, the last tool and the newest message are cache breakpoints', seen.body.system[0].cache_control && seen.body.tools.at(-1).cache_control && seen.body.messages.at(-1).content.at(-1).cache_control);
   check('native web search is offered', seen.body.tools.some((t) => t.type === 'web_search_20250305'));
   await srv.close();
@@ -116,6 +124,21 @@ console.log('the request path:');
   check('nothing is stored at OpenAI, and encrypted reasoning is requested', seen.store === false && seen.include?.includes('reasoning.encrypted_content'));
   check('on a final step only the named tools are offered, and no search', seen.tools.length === 1 && seen.tools[0].name === 'taskComplete');
   check('cached and reasoning tokens are kept; input already includes the cached part', r.usage.input_tokens === 1000 && r.usage.cache_read_input_tokens === 800 && r.usage.reasoning_output_tokens === 3);
+  check('a reply that reports no cache writes has none recorded', r.usage.cache_write_input_tokens === null);
+  check('the Responses API is what is called', m.url.endsWith('/v1/responses'));
+  check('no reasoning effort and no temperature are sent unless asked for', !('reasoning' in seen) && !('temperature' in seen));
+  await srv.close();
+}
+{
+  // The usage object as gpt-6.2-sol returned it on 2026-12-21 (numbers changed): cache writes are counted apart.
+  const srv = await server((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'resp_2', model: 'gpt-6.2-sol', status: 'completed', output: [], usage: { input_tokens: 4523, input_tokens_details: { cache_write_tokens: 300, cache_write_tokens_details: { ttl_12h_tokens: 0, ttl_30m_tokens: 300 }, cached_tokens: 4000 }, output_tokens: 18, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 4541 } }));
+  });
+  process.env.OPENAI_BASE_URL = `${srv.url}/v1`;
+  const r = await createOpenAI({ model: 'gpt-6.2-sol', apiKey: 'k' }).complete({ messages: CONVO, tools: [] });
+  delete process.env.OPENAI_BASE_URL;
+  check('tokens written to OpenAI\'s cache are recorded, inside input_tokens', r.usage.cache_write_input_tokens === 300 && r.usage.cache_read_input_tokens === 4000 && r.usage.input_tokens === 4523);
   await srv.close();
 }
 
@@ -126,18 +149,18 @@ console.log('reasoning effort and web search switches:');
   const srv = await server((req, res, body) => {
     seen = body;
     res.writeHead(200, { 'content-type': 'application/json' });
-    if (req.url.includes('/responses')) res.end(JSON.stringify({ id: 'resp_1', model: 'gpt-6.1-sol', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 1, output_tokens: 1 } }));
-    else res.end(JSON.stringify({ id: 'msg_2', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }));
+    if (req.url.includes('/responses')) res.end(JSON.stringify({ id: 'resp_1', model: 'gpt-6.2-sol', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 1, output_tokens: 1 } }));
+    else res.end(JSON.stringify({ id: 'msg_2', model: 'claude-opus-5-6', stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }));
   });
   process.env.ANTHROPIC_BASE_URL = srv.url; process.env.OPENAI_BASE_URL = `${srv.url}/v1`;
   const tools = [{ name: 'tap', description: 'Tap', parameters: { type: 'object', properties: {} } }];
-  await createAnthropic({ model: 'claude-opus-5-5', apiKey: 'k', effort: 'high' }).complete({ messages: CONVO, tools });
+  await createAnthropic({ model: 'claude-opus-5-6', apiKey: 'k', effort: 'high' }).complete({ messages: CONVO, tools });
   check('Anthropic: --effort becomes output_config.effort', seen?.output_config?.effort === 'high', JSON.stringify(seen?.output_config));
-  await createAnthropic({ model: 'claude-opus-5-5', apiKey: 'k', nativeWebSearch: false }).complete({ messages: CONVO, tools });
+  await createAnthropic({ model: 'claude-opus-5-6', apiKey: 'k', nativeWebSearch: false }).complete({ messages: CONVO, tools });
   check('Anthropic: no web search tool when switched off', !seen.tools.some((t) => t.type === 'web_search_20250305'));
-  await createOpenAI({ model: 'gpt-6.1-sol', apiKey: 'k', effort: 'high' }).complete({ messages: CONVO, tools });
+  await createOpenAI({ model: 'gpt-6.2-sol', apiKey: 'k', effort: 'high' }).complete({ messages: CONVO, tools });
   check('OpenAI: --effort becomes reasoning.effort', seen?.reasoning?.effort === 'high', JSON.stringify(seen?.reasoning));
-  await createOpenAI({ model: 'gpt-6.1-sol', apiKey: 'k', nativeWebSearch: false }).complete({ messages: CONVO, tools });
+  await createOpenAI({ model: 'gpt-6.2-sol', apiKey: 'k', nativeWebSearch: false }).complete({ messages: CONVO, tools });
   check('OpenAI: no web search tool when switched off', !seen.tools.some((t) => t.type === 'web_search'));
   delete process.env.ANTHROPIC_BASE_URL; delete process.env.OPENAI_BASE_URL;
   await srv.close();

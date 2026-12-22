@@ -83,7 +83,7 @@ export async function createSimulatedUser({ provider, model, instruction, client
           ...parseUserReply(res.output_text),
           call: {
             model: res.model, ms: Date.now() - t0, request_id: res._request_id ?? null,
-            usage: { input_tokens: res.usage?.input_tokens ?? 0, output_tokens: res.usage?.output_tokens ?? 0, cache_read_input_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0, cache_write_input_tokens: 0 },
+            usage: { input_tokens: res.usage?.input_tokens ?? 0, output_tokens: res.usage?.output_tokens ?? 0, cache_read_input_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0, cache_write_input_tokens: res.usage?.input_tokens_details?.cache_write_tokens ?? 0 },
             request, response: res,
           },
         };
