@@ -97,6 +97,14 @@ A trace ends with two lists and a verdict, and they answer different questions. 
 
 Every step is written when it starts as well as when it ends, so a task that hangs or is killed shows where: the step is listed as "started, never ended".
 
+A task whose phone dropped off the network at step 2 (a scripted phone, from the test rig). The failed request is named with its cause, and the record itself is complete:
+
+![phonectl trace of a task whose phone stopped answering: the timeline, three problems including "ECONNREFUSED", no gaps, record complete](media/trace-phone-dropped.png)
+
+The same task with the agent killed outright at step 2. The record is incomplete, and says which step never ended:
+
+![phonectl trace of a task whose agent was killed: the model request of step 2 is listed as never ended, record incomplete](media/trace-agent-killed.png)
+
 The screens are in `agent/blobs/sha256/`, and `agent/transcript.md` shows them in order with what the model said. To look at a task on your own machine, copy its folder: `scp -r <server>:/var/lib/phone-control/runs/<run id> .` and run `node server/bin/phonectl.mjs trace <run id> --dir .`
 
 Records are removed after 14 days, and the oldest go first when all of them pass 2 GB (`PHONE_CONTROL_RUN_KEEP_DAYS`, `PHONE_CONTROL_RUN_MAX_MB`). A task in progress is never removed. `PHONE_CONTROL_RUN_RECORDS=0` keeps none. A record holds what was on the phone's screen: see [SECURITY.md](../SECURITY.md).
