@@ -73,20 +73,21 @@ export const TOOL_DEFINITIONS = [
       + `After calling it you MUST follow up with get_run_status until the run reaches a final state. ${POLL_HINT}\n`
       + 'If the run comes back with a question, ask the user that question in the chat, in your own words, and send their reply with answer_question.\n'
       + 'Only one task can run at a time. Give the whole job in one call rather than issuing steps one at a time.\n'
-      + 'The task goes to a separate agent that works on the phone. It has NOT seen this conversation and cannot ask you anything, so whatever it needs must be in `task`.',
+      + 'The task goes to a separate agent that works on the phone. It has NOT seen this conversation, so whatever it needs to know must be in `task`. '
+      + 'When it needs a decision it asks a question, which you pass to the user.',
     annotations: { title: 'Run a task on the iPhone', readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     inputSchema: {
       type: 'object',
       properties: {
         task: {
           type: 'string', maxLength: MAX_TASK_CHARS,
-          description: 'The brief for the phone agent, in plain language, written the way you would brief a capable person who has just walked in. '
-            + 'Say what to get done as an outcome, not tap by tap: the agent finds its own way through the apps. '
-            + 'Include every fact from the conversation it will need (names, dates and times, addresses, amounts, which account or which item, what the user prefers), '
-            + 'what must be true at the end, anything it must not do, and what you want reported back. '
-            + 'A simple request is one sentence ("Open LinkedIn and finish today\'s puzzle"); one with details is a short paragraph, for example: '
+          description: 'What the user asked for, in plain language, as they would say it, together with everything from the conversation the phone agent needs to do it: '
+            + 'names, dates and times, addresses, amounts, which account or item, what the user prefers, anything they said not to do, and what they want to know at the end. '
+            + 'The agent has not seen the conversation, so leave nothing for it to guess. But it is the user\'s request: do not narrow it, and do not add limits, checks or steps the user did not ask for. '
+            + 'Say the outcome, not tap by tap: the agent finds its own way through the apps. '
+            + 'A simple request stays one sentence ("Open LinkedIn and finish today\'s puzzle", "Book a table for two at Nopa tonight"); one with details becomes a short paragraph, for example: '
             + '"In the Best Buy app, move my Geek Squad appointment (laptop screen repair, Culver City store, currently Thursday at 2 PM) to Saturday, any time between 9 AM and noon. '
-            + 'If no such time is free, leave the appointment as it is: do not cancel it. Do not buy anything. Report the new day and time and the confirmation number." '
+            + 'If no such time is free, leave the appointment as it is: do not cancel it. Do not buy anything. Tell me the new day and time and the confirmation number." '
             + `Up to ${MAX_TASK_CHARS} characters.`,
         },
         max_steps: { type: 'integer', minimum: 1, maximum: HARD_MAX_STEPS, description: `Optional cap on agent steps (default ${DEFAULT_MAX_STEPS}).` },

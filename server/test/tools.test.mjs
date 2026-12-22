@@ -496,11 +496,15 @@ await ok('a long brief is not repeated in full in every answer: its start, marke
 
 await ok('the tool tells the chat that the phone agent has not seen the conversation, and what a brief holds', () => {
   const t = TOOL_DEFINITIONS.find((d) => d.name === 'run_phone_task');
-  assert.match(t.description, /has NOT seen this conversation and cannot ask you anything/);
+  assert.match(t.description, /has NOT seen this conversation, so whatever it needs to know must be in `task`/);
   assert.doesNotMatch(t.description, /one clear sentence/);
   const task = t.inputSchema.properties.task;
   assert.equal(task.maxLength, MAX_TASK_CHARS);
-  for (const part of [/every fact from the conversation/, /what must be true at the end/, /must not do/, /reported back/, /not tap by tap/]) assert.match(task.description, part);
+  for (const part of [/everything from the conversation the phone agent needs/, /anything they said not to do/, /what they want to know at the end/, /not tap by tap/]) assert.match(task.description, part);
+  // The first wording asked for "a brief" and dropped "as the user would say it": Opus 5.6 then turned
+  // "Book a table for two at Nopa tonight" into a look-up-only task (hitl-two-questions, 0 of 3).
+  assert.match(task.description, /as they would say it/);
+  assert.match(task.description, /do not narrow it, and do not add limits, checks or steps the user did not ask for/);
   assert.deepEqual(t.inputSchema.required, ['task'], 'a caller that sends only a task must keep working');
 });
 
