@@ -588,6 +588,7 @@ export function buildProductionApp(env = process.env) {
     path: env.CONNECTOR_PREFS || join(dirname(storePath), 'prefs.json'),
     defaultModel: env.CONNECTOR_DEFAULT_MODEL,
   });
+  if (prefs.serverDefaultNote) log(`CONNECTOR_DEFAULT_MODEL: ${prefs.serverDefaultNote}`);
   const launchAgent = ({ run, device, model, record, apps = null }) => startAgentProcess({
     run, store, repoRoot: agentRoot, record, phoneApps: apps,
     deferDeviceLost: true,            // the task runner asks the supervisor why the phone went quiet

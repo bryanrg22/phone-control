@@ -1,7 +1,7 @@
 // cli-args.mjs — the agent's arguments: argv in, config out. Pure; unit-tested
 // in test/agent-cli.test.mjs.
 //
-//   node agent/agent.mjs "<task>" --provider anthropic --model claude-opus-5-5 --driver-host 100.64.0.11
+//   node agent/agent.mjs "<task>" --provider anthropic --model claude-opus-5-6 --driver-host 100.64.0.11
 //
 // The task is every non-flag token, joined with spaces. An unknown flag is an
 // error (exit 2), so a typo cannot silently change a run.

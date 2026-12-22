@@ -17,7 +17,7 @@ Open work, in rough order. Each item says what blocks it and what it costs.
   the Decisions API passed 24 (Luna alone 20). [docs/results.md](docs/results.md).
 - [ ] **Firm up the iOSWorld results:** check every remaining pass by hand and run
   two more trials of the three leading agents (in progress in its own session).
-- [ ] **Other LLMs inside the hybrid** (GPT-6.1 Sol, Claude Sonnet 5.5).
+- [ ] **Other LLMs inside the hybrid** (GPT-6.2 Sol, Claude Sonnet 5.6).
 - [ ] **Check the agent on the real phone.** Deployed to the server on
   2026-10-17 (commit `586dc6c`, with "Jev" and "Decisions" choosable); not yet
   measured there. The app list on a phone comes from the built-in list until

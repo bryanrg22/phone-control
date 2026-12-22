@@ -16,8 +16,8 @@ Real Claude talks to the real server; the phone and the phone agent are simulate
 ```bash
 npm run test:evals:self                        # free: the harness tests itself (CI runs this)
 node evals/connector/run.mjs --cases task-simple --trials 1     # one paid case first
-node evals/connector/run.mjs                   # every case, Claude Opus 5.5, 3 trials each
-node evals/connector/run.mjs --model claude-sonnet-5-5 --trials 5
+node evals/connector/run.mjs                   # every case, Claude Opus 5.6, 3 trials each
+node evals/connector/run.mjs --model claude-sonnet-5-6 --trials 5
 ```
 
 Needs `ANTHROPIC_API_KEY` (the assistant) and `OPENAI_API_KEY` (the judge) in the environment. **Every run costs money**; start with one case and one trial.

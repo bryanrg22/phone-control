@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { costOf, PRICES } from '../prices.mjs';
+import { MODELS } from '../../../server/src/models.mjs';
 import { wilson, summarize, kappa } from '../stats.mjs';
 
 let passed = 0;
@@ -27,6 +28,31 @@ ok('no tokens cost nothing; an unpriced model has no cost rather than a wrong on
 });
 ok('every model evaluated has a price', () => {
   for (const m of ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.4-mini']) assert.ok(PRICES[m], m);
+  // …and the records of past runs still cost what they did (rates as recorded on 2026-10-15).
+  const old = { input_tokens: 1e6, cache_read_input_tokens: 5e5, cache_write_input_tokens: 1e5, output_tokens: 1e5 };
+  close(costOf('claude-fable-5-1', old), (4e5 * 10 + 5e5 * 0.25 + 1e5 * 12.5 + 1e5 * 50) / 1e6);
+  close(costOf('claude-sonnet-5-5', old), (4e5 * 2 + 5e5 * 0.1 + 1e5 * 2.5 + 1e5 * 10) / 1e6);
+  close(costOf('gpt-6-astra', old), (5e5 * 10 + 5e5 * 1 + 1e5 * 50) / 1e6);
+  close(costOf('gpt-6.1-sol', old), (5e5 * 2 + 5e5 * 0.1 + 1e5 * 10) / 1e6);
+  close(costOf('gpt-6-luna', old), (5e5 * 0.1 + 5e5 * 0.01 + 1e5 * 0.5) / 1e6);
+});
+ok('every model on the menu has a price, at the rates its provider listed on 2026-12-21', () => {
+  for (const [id, m] of Object.entries(MODELS)) if (m.provider !== 'hybrid') assert.ok(PRICES[id], `${id} is on the menu and has no price: its runs would cost "unknown"`);
+  const rates = (id) => { const p = PRICES[id]; return [p.input, p.cache_write, p.cache_read, p.output]; };
+  assert.deepEqual(rates('claude-fable-5-2'), [8, 10, 0.2, 40]);
+  assert.deepEqual(rates('claude-opus-5-6'), [4, 5, 0.2, 20]);
+  assert.deepEqual(rates('claude-sonnet-5-6'), [2, 2.5, 0.1, 10]);
+  assert.deepEqual(rates('claude-haiku-5-5'), [0.1, 0.125, 0.01, 0.5]);
+  assert.deepEqual(rates('gpt-6.3-astra'), [8, 10, 0.4, 40]);
+  assert.deepEqual(rates('gpt-6.2-sol'), [2, 2.5, 0.1, 10]);
+  assert.deepEqual(rates('gpt-6.1-terra'), [1, 1.25, 0.05, 5]);
+  assert.deepEqual(rates('gpt-6-luna'), [0.1, undefined, 0.01, 0.5]);
+  assert.deepEqual(rates('gemini-helium'), [1.5, undefined, 0.075, 7.5]);
+  assert.deepEqual(rates('gemini-4-neon'), [3, undefined, 0.15, 15]);
+});
+ok('OpenAI\'s newer models bill what is written to the cache at its own rate', () => {
+  // 1M input: 500k read from cache, 100k written to it, 400k fresh.
+  close(costOf('gpt-6.2-sol', { input_tokens: 1e6, cache_read_input_tokens: 5e5, cache_write_input_tokens: 1e5, output_tokens: 1e5 }), (4e5 * 2 + 5e5 * 0.1 + 1e5 * 2.5 + 1e5 * 10) / 1e6);
 });
 
 console.log('statistics');

@@ -10,14 +10,14 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRunStore } from '../src/runs.mjs';
 import { createTaskRunner, TASK_LIMITS } from '../src/task-runner.mjs';
 import { createToolApi } from '../src/tool-api.mjs';
 import { createPrefs } from '../src/prefs.mjs';
-import { resolveModel, MODELS, providerKeyPresent, missingProviderKey } from '../src/models.mjs';
+import { resolveModel, modelChoices, retiredNote, MODELS, SUPERSEDED, FALLBACK_DEFAULT_MODEL, providerKeyPresent, missingProviderKey } from '../src/models.mjs';
 import { buildAgentArgs, startAgentProcess, createLineSplitter, agentLogLine } from '../src/agent-runner.mjs';
 import { parseAgentArgs } from '../../agent/cli-args.mjs';
 
@@ -807,17 +807,123 @@ await ok('where to leave the phone is recorded with the task', async () => {
 
 // ─── choosing the model ──────────────────────────────────────────────────────
 
-await ok('models resolve from ids and from how people say them; a family name means its newest member', () => {
+// The menu: one model per family, its newest. Ids and release order are from
+// the providers' own model pages, read 2026-12-21.
+const MENU = ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.3-astra',
+  'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2',
+  'gemini-helium', 'gemini-4-neon', 'hybrid-decisions', 'hybrid-jev'];
+// What a bare family name must mean.
+const FAMILY = {
+  Luna: 'gpt-6-luna', Sol: 'gpt-6.2-sol', Terra: 'gpt-6.1-terra', Astra: 'gpt-6.3-astra',
+  Opus: 'claude-opus-5-6', Sonnet: 'claude-sonnet-5-6', Haiku: 'claude-haiku-5-5', Fable: 'claude-fable-5-2',
+  'Claude Opus': 'claude-opus-5-6', 'claude sonnet': 'claude-sonnet-5-6', 'Claude Haiku': 'claude-haiku-5-5', 'claude fable': 'claude-fable-5-2',
+  Gemini: 'gemini-helium', flash: 'gemini-helium', 'Gemini Flash': 'gemini-helium', Helium: 'gemini-helium',
+  'gemini pro': 'gemini-4-neon', Neon: 'gemini-4-neon',
+  Jev: 'hybrid-jev', Decisions: 'hybrid-decisions',
+};
+// Every id this menu offered before 2026-12-21 and every name it accepted for
+// one (git log -p server/src/models.mjs), with the model that must run now.
+// Written out here, not read from SUPERSEDED: the table must agree with this.
+const RETIRED = {
+  'gpt-6.1-sol': 'gpt-6.2-sol', 'GPT-6.1 Sol': 'gpt-6.2-sol', 'sol 6.1': 'gpt-6.2-sol', 'gpt 6.1 sol': 'gpt-6.2-sol',
+  'gpt-6-sol': 'gpt-6.2-sol', 'GPT-6 Sol': 'gpt-6.2-sol', 'sol 6': 'gpt-6.2-sol', 'gpt 6 sol': 'gpt-6.2-sol',
+  'gpt-5.6-sol': 'gpt-6.2-sol', 'GPT-5.6 Sol': 'gpt-6.2-sol', 'sol 5.6': 'gpt-6.2-sol',
+  'gpt-5.6-terra': 'gpt-6.1-terra', 'GPT-5.6 Terra': 'gpt-6.1-terra',
+  'gpt-6-astra': 'gpt-6.3-astra', 'GPT-6 Astra': 'gpt-6.3-astra',
+  'gpt-5.6-luna': 'gpt-6-luna', 'GPT-5.6 Luna': 'gpt-6-luna', 'luna 5.6': 'gpt-6-luna',
+  'claude-opus-5-5': 'claude-opus-5-6', 'Claude Opus 5.5': 'claude-opus-5-6', 'opus 5.5': 'claude-opus-5-6',
+  'claude-opus-5': 'claude-opus-5-6', 'Claude Opus 5': 'claude-opus-5-6', 'opus 5': 'claude-opus-5-6',
+  'claude-sonnet-5-5': 'claude-sonnet-5-6', 'Claude Sonnet 5.5': 'claude-sonnet-5-6', 'sonnet 5.5': 'claude-sonnet-5-6',
+  'claude-sonnet-5': 'claude-sonnet-5-6', 'Claude Sonnet 5': 'claude-sonnet-5-6', 'sonnet 5': 'claude-sonnet-5-6',
+  'claude-fable-5-1': 'claude-fable-5-2', 'Claude Fable 5.1': 'claude-fable-5-2', 'fable 5.1': 'claude-fable-5-2',
+  'claude-fable-5': 'claude-fable-5-2', 'Claude Fable 5': 'claude-fable-5-2', 'fable 5': 'claude-fable-5-2',
+  'gemini-3.6-flash': 'gemini-helium', 'Gemini 3.6 Flash': 'gemini-helium',
+  'gemini-3.1-pro-preview': 'gemini-4-neon', 'Gemini 3.1 Pro': 'gemini-4-neon',
+  // Never on the menu, but versions of its families a chat may name.
+  'gpt-6.2-astra': 'gpt-6.3-astra', 'gemini-3.8-flash': 'gemini-helium',
+};
+const RETIRED_IDS = Object.keys(RETIRED).filter((n) => /^(gpt|claude|gemini)-/.test(n));
+
+await ok('models resolve from ids and from how people say them', () => {
   assert.equal(resolveModel('gpt-6-luna').id, 'gpt-6-luna');
   assert.equal(resolveModel('Luna').id, 'gpt-6-luna');
   assert.equal(resolveModel('GPT-6 Luna').id, 'gpt-6-luna');
-  assert.equal(resolveModel('luna 5.6').id, 'gpt-5.6-luna');
   assert.equal(resolveModel('Sonnet').provider, 'anthropic');
-  assert.equal(resolveModel('gemini flash').id, 'gemini-3.6-flash');
+  assert.equal(resolveModel('gemini flash').id, 'gemini-helium');
+  assert.equal(resolveModel('GPT 6.2 Sol').id, 'gpt-6.2-sol');
+  assert.equal(resolveModel('Claude Opus 5.6').id, 'claude-opus-5-6');
   assert.equal(resolveModel('gpt-9000'), null);
+  assert.equal(resolveModel('claude-sonnet-9'), null, 'a version nobody listed was guessed at');
   assert.equal(resolveModel(''), null);
+  assert.equal(resolveModel(undefined), null);
   const all = Object.values(MODELS).flatMap((m) => m.aliases.map((a) => a.toLowerCase()));
   assert.equal(new Set(all).size, all.length, 'two models share an alias');
+});
+
+await ok('the menu is exactly the newest model of each family, plus the two hybrids', () => {
+  assert.deepEqual(Object.keys(MODELS).sort(), [...MENU].sort());
+  for (const id of MENU) {
+    const m = resolveModel(id);
+    assert.equal(m.id, id);
+    assert.equal(m.retired, undefined, `${id} is on the menu and was called retired`);
+    assert.ok(modelChoices().includes(`${m.label} (${id})`), `${id} is missing from the menu text`);
+    assert.equal(resolveModel(m.label).id, id, `"${m.label}" does not resolve to its own model`);
+  }
+  assert.equal(FALLBACK_DEFAULT_MODEL, 'gpt-6-luna');
+});
+
+await ok('a bare family name is the family\'s newest member, whatever the capitals', () => {
+  for (const [name, id] of Object.entries(FAMILY)) {
+    for (const said of [name, name.toUpperCase(), name.toLowerCase(), `  ${name} `]) {
+      const m = resolveModel(said);
+      assert.equal(m?.id, id, `"${said}" → ${m?.id}, expected ${id}`);
+      assert.equal(m.retired, undefined, `"${said}" was treated as an old model`);
+    }
+  }
+});
+
+await ok('an id or name that left the menu resolves to its family\'s current model, and says what was asked for', () => {
+  const family = (id) => id.replace(/^(gpt|claude|gemini)-/, '').replace(/[0-9.]+|preview/g, '').replace(/-+/g, ' ').trim();
+  for (const [name, id] of Object.entries(RETIRED)) {
+    const m = resolveModel(name);
+    assert.ok(m, `"${name}" resolves to nothing: a stored default or a chat's memory of it would now be an error`);
+    assert.equal(m.id, id, `"${name}" → ${m.id}, expected ${id}`);
+    assert.ok(MODELS[m.id], `"${name}" resolved to ${m.id}, which is not on the menu`);
+    assert.ok(m.retired?.id && m.retired?.label, `"${name}" resolved without saying it was replaced`);
+    assert.notEqual(m.retired.id, m.id);
+    assert.equal(resolveModel(m.retired.id).provider, m.provider, `"${name}" changed provider`);
+    assert.equal(m.agentModel, id, `"${name}" would launch the agent with ${m.agentModel}`);
+    assert.deepEqual(m.keys, [m.provider]);
+    assert.match(retiredNote(m), new RegExp(`${m.retired.label.replace(/\./g, '\\.')} is no longer offered.*${m.label.replace(/\./g, '\\.')} is used`));
+  }
+  // The same family, not merely the same provider: Sol never becomes Astra, Opus never Sonnet.
+  for (const id of RETIRED_IDS.filter((i) => !i.startsWith('gemini'))) {
+    assert.equal(family(resolveModel(id).id), family(id), `${id} left its family`);
+  }
+  assert.equal(retiredNote(resolveModel('Sol')), null);
+  assert.equal(retiredNote(null), null);
+});
+
+await ok('the table of older models is sound: each points at the menu, none shadows a name the menu uses', () => {
+  for (const id of RETIRED_IDS) assert.ok(SUPERSEDED[id], `${id} was on the menu and is not in the table of older models`);
+  const current = new Set(Object.entries(MODELS).flatMap(([id, m]) => [id, m.label, ...m.aliases]).map((s) => s.toLowerCase()));
+  const seen = new Set();
+  for (const [id, old] of Object.entries(SUPERSEDED)) {
+    assert.ok(MODELS[old.by], `${id} points at ${old.by}, which is not on the menu`);
+    assert.notEqual(MODELS[old.by].provider, 'hybrid');
+    assert.equal(MODELS[id], undefined, `${id} is both offered and retired`);
+    for (const name of [id, old.label, ...old.aliases].map((s) => s.toLowerCase())) {
+      assert.ok(!current.has(name), `"${name}" is a name on the menu and also an older model's`);
+      assert.ok(!seen.has(name), `two older models share the name "${name}"`);
+      seen.add(name);
+    }
+  }
+});
+
+await ok('only a model that has driven a real phone carries a "verified" date', () => {
+  // gpt-6-luna on 2026-10-12. Add an id here only with the run that earned it.
+  const verified = Object.entries(MODELS).filter(([, m]) => m.verified).map(([id, m]) => `${id} ${m.verified}`);
+  assert.deepEqual(verified, ['gpt-6-luna 2026-10-12']);
 });
 
 await ok('a key is "present" only when it is actually set', () => {
@@ -841,6 +947,25 @@ function api({ status = { ready: false, startable: true, state: 'standby', ...WH
   return { a, store, started, statusOpts, prefs, caller: { uid: UID, email: 'a@b.c' } };
 }
 
+await ok('no model that left the menu shows in the menu text, the tool descriptions or the tool schema', () => {
+  const { a } = api();
+  const served = JSON.stringify(a.definitions);
+  const snapshot = readFileSync(new URL('./__snapshots__/tools.json', import.meta.url), 'utf8');
+  // The name as a whole: "claude-opus-5" is not "in" claude-opus-5-6, nor "Claude Opus 5" in "Claude Opus 5.6".
+  const names = (text, name) => new RegExp(`(?<![\\w.-])${name.replace(/[.\\-]/g, '\\$&')}(?![\\w-]|\\.\\d)`, 'i').test(text);
+  assert.ok(names('x claude-opus-5.', 'claude-opus-5') && !names('claude-opus-5-6', 'claude-opus-5') && !names('Claude Opus 5.6', 'Claude Opus 5') && names('(gpt-6-sol)', 'gpt-6-sol'));
+  for (const [id, old] of Object.entries(SUPERSEDED)) {
+    for (const [where, text] of [['the menu text', modelChoices()], ['the tools as served', served], ['the tool snapshot', snapshot]]) {
+      assert.ok(!names(text, id), `${id} is in ${where}`);
+      assert.ok(!names(text, old.label), `"${old.label}" is in ${where}`);
+    }
+  }
+  // …and the current ones are all there.
+  for (const id of MENU) assert.ok(served.includes(`(${id})`) || served.includes(`= ${id}`), `${id} is missing from the tool descriptions`);
+  const schema = a.definitions.find((t) => t.name === 'run_phone_task').inputSchema.properties.model;
+  assert.equal(schema.enum, undefined, 'the model argument became an enum: a name from memory would be refused by the client before the server could answer');
+});
+
 await ok('the default is GPT-6 Luna, and a task on a standby phone is accepted without starting automation itself', async () => {
   const { a, started, statusOpts, caller } = api();
   const r = await a.call('run_phone_task', { task: 'open Settings' }, caller);
@@ -854,7 +979,9 @@ await ok('the default is GPT-6 Luna, and a task on a standby phone is accepted w
 await ok('"use Sonnet for this one" changes that task only', async () => {
   const { a, started, store, caller } = api();
   const r = await a.call('run_phone_task', { task: 'open Maps', model: 'Sonnet' }, caller);
-  assert.equal(r.model, 'claude-sonnet-5-5', 'a bare family name is its newest member');
+  assert.equal(r.model, 'claude-sonnet-5-6', 'a bare family name is its newest member');
+  assert.equal(started[0].model.agentModel, 'claude-sonnet-5-6');
+  assert.deepEqual([r.replaced_model, r.model_note], [undefined, undefined], 'a current model was reported as a replacement');
   assert.equal(started[0].model.provider, 'anthropic');
   store.finish(r.run_id, { success: true, summary: 'x' });
   const next = await a.call('run_phone_task', { task: 'open Maps again' }, caller);
@@ -864,17 +991,136 @@ await ok('"use Sonnet for this one" changes that task only', async () => {
 await ok('"from now on use Sol" changes the default, per user, and shows up in the status answer', async () => {
   const { a, caller } = api();
   const set = await a.call('set_default_model', { model: 'Sol' }, caller);
-  assert.deepEqual([set.ok, set.default_model], [true, 'gpt-6.1-sol']);
-  assert.equal((await a.call('run_phone_task', { task: 'open Notes' }, caller)).model, 'gpt-6.1-sol');
-  assert.equal((await a.call('get_phone_status', {}, caller)).default_model, 'gpt-6.1-sol');
+  assert.deepEqual([set.ok, set.default_model], [true, 'gpt-6.2-sol']);
+  assert.match(set.message, /GPT-6\.2 Sol/);
+  assert.equal(set.model_note, undefined);
+  assert.equal((await a.call('run_phone_task', { task: 'open Notes' }, caller)).model, 'gpt-6.2-sol');
+  assert.equal((await a.call('get_phone_status', {}, caller)).default_model, 'gpt-6.2-sol');
   assert.equal((await a.call('get_phone_status', {}, { uid: 'someone-else' })).default_model, 'gpt-6-luna', 'one user\'s choice leaked to another');
 });
 
-await ok('an older model is still chosen by its version, and a saved older default still works', async () => {
-  const { a, caller } = api();
-  assert.equal((await a.call('run_phone_task', { task: 'x', model: 'Sonnet 5' }, caller)).model, 'claude-sonnet-5');
-  const set = await a.call('set_default_model', { model: 'gpt-6-sol' }, caller);
-  assert.deepEqual([set.ok, set.default_model], [true, 'gpt-6-sol']);
+// ─── models that are no longer offered ───────────────────────────────────────
+
+await ok('a task that names a model no longer offered runs on the one offered in its place, and the answer says so', async () => {
+  for (const [name, id] of [['Sonnet 5', 'claude-sonnet-5-6'], ['claude-sonnet-5', 'claude-sonnet-5-6'], ['gpt-6.1-sol', 'gpt-6.2-sol'], ['opus 5.5', 'claude-opus-5-6'], ['GPT-6 Astra', 'gpt-6.3-astra'], ['gemini-3.6-flash', 'gemini-helium']]) {
+    const { a, started, caller } = api({ keys: ['openai', 'anthropic', 'gemini'] });
+    const r = await a.call('run_phone_task', { task: 'open Maps', model: name }, caller);
+    assert.deepEqual([r.ok, r.status, r.model], [true, 'starting', id], `"${name}": ${JSON.stringify(r)}`);
+    assert.equal(started.length, 1);
+    assert.deepEqual([started[0].model.id, started[0].model.agentModel], [id, id], `"${name}" launched the agent with ${started[0].model.agentModel}`);
+    const old = started[0].model.retired;
+    assert.equal(r.replaced_model, old.id);
+    assert.match(r.message, new RegExp(`^Started on the phone with ${MODELS[id].label.replace(/\./g, '\\.')}: `), 'the answer does not lead with the model really used');
+    for (const text of [r.message, r.model_note]) {
+      assert.ok(text.includes(`${old.label} is no longer offered`) && text.includes(`${MODELS[id].label} is used in its place`), `"${name}": ${text}`);
+    }
+    assert.ok(!r.message.includes(' default model'), 'a model named for this task was called the default');
+  }
+});
+
+await ok('a model no longer offered needs the key of the one that replaces it, and is refused in that one\'s name', async () => {
+  const { a, started, caller } = api({ keys: ['openai'] });
+  const r = await a.call('run_phone_task', { task: 'x', model: 'claude-sonnet-5' }, caller);
+  assert.deepEqual([r.ok, r.error], [false, 'model_unavailable']);
+  assert.match(r.message, /Claude Sonnet 5\.6 .*no anthropic API key/);
+  assert.equal((await a.call('set_default_model', { model: 'opus 5.5' }, caller)).error, 'model_unavailable');
+  assert.equal(started.length, 0);
+});
+
+await ok('"from now on use" a model no longer offered: the current one is stored, never the old id, and the answer says so', async () => {
+  const { a, prefs, caller } = api();
+  for (const [name, id, label, oldLabel] of [['gpt-6-sol', 'gpt-6.2-sol', 'GPT-6.2 Sol', 'GPT-6 Sol'], ['Opus 5.5', 'claude-opus-5-6', 'Claude Opus 5.6', 'Claude Opus 5.5'], ['claude-fable-5-1', 'claude-fable-5-2', 'Claude Fable 5.2', 'Claude Fable 5.1']]) {
+    const set = await a.call('set_default_model', { model: name }, caller);
+    assert.deepEqual([set.ok, set.default_model], [true, id], JSON.stringify(set));
+    assert.ok(set.message.startsWith(`From now on I will use ${label} on your phone.`), set.message);
+    assert.ok(set.message.includes(`${oldLabel} is no longer offered`) && set.model_note.includes(`${label} is used in its place`), set.message);
+    assert.equal(prefs.modelFor(UID), id);
+    assert.equal(prefs.resolvedFor(UID).retired, undefined, 'the retired id was what got stored');
+    // The next task has nothing to explain: the stored default is a current model.
+    const status = await a.call('get_phone_status', {}, caller);
+    assert.deepEqual([status.default_model, status.default_model_note], [id, undefined]);
+  }
+});
+
+/** A prefs file as an earlier release of this server left it: ids the menu had then. */
+function storedDefaults(models, { serverDefault, keys = ['openai', 'anthropic', 'gemini'] } = {}) {
+  const path = join(dir, `old-${Math.random().toString(36).slice(2)}.json`);
+  writeFileSync(path, JSON.stringify(Object.fromEntries(Object.entries(models).map(([uid, model]) => [uid, { model }])), null, 2));
+  const store = createRunStore({}); const started = [];
+  const prefs = createPrefs({ path, ...(serverDefault ? { defaultModel: serverDefault } : {}) });
+  const a = createToolApi({ statusWaitMs: 0, store, prefs,
+    devices: { status: async () => ({ ready: false, startable: true, state: 'standby', ...WHERE, message: 'standby' }) },
+    hasProviderKey: (p) => keys.includes(p),
+    startRun: (ctx) => { started.push(ctx); },
+  });
+  return { a, store, started, prefs, path };
+}
+
+await ok('a stored default that left the menu still works: the family\'s current model runs, the answer says so, the file is not touched', async () => {
+  // Every id the menu ever held, each as some user's stored default.
+  const users = Object.fromEntries(RETIRED_IDS.map((id, i) => [`user-${i}`, id]));
+  const { a, store, started, prefs, path } = storedDefaults(users);
+  const before = readFileSync(path, 'utf8');
+  for (const [uid, oldId] of Object.entries(users)) {
+    const want = RETIRED[oldId];
+    assert.equal(prefs.modelFor(uid), want, `stored ${oldId} → ${prefs.modelFor(uid)}`);
+    const status = await a.call('get_phone_status', {}, { uid });
+    assert.equal(status.default_model, want, `status for a stored ${oldId}`);
+    assert.ok(status.default_model_note.includes(`${SUPERSEDED[oldId].label} is no longer offered`) && status.default_model_note.includes(`${MODELS[want].label} is used in its place`), status.default_model_note);
+    const r = await a.call('run_phone_task', { task: 'open Notes' }, { uid });
+    assert.deepEqual([r.ok, r.model, r.replaced_model], [true, want, oldId], `a task on a stored ${oldId}: ${JSON.stringify(r)}`);
+    assert.ok(r.message.startsWith(`Started on the phone with ${MODELS[want].label}: `), r.message);
+    assert.ok(r.message.includes(`Their default model ${SUPERSEDED[oldId].label} is no longer offered`), r.message);
+    assert.ok(r.model_note.startsWith('The user\'s default model '), r.model_note);
+    assert.equal(started.at(-1).model.agentModel, want);
+    store.finish(r.run_id, { success: true, summary: 'x' });
+  }
+  assert.equal(readFileSync(path, 'utf8'), before, 'reading a stored default rewrote the file');
+});
+
+await ok('with an old stored default, a model named for one task wins, and choosing a new default ends the note', async () => {
+  const { a, store, started, path } = storedDefaults({ [UID]: 'claude-sonnet-5', other: 'gemini-3.6-flash' });
+  const caller = { uid: UID };
+  const once = await a.call('run_phone_task', { task: 'open Maps', model: 'Luna' }, caller);
+  assert.deepEqual([once.model, once.replaced_model, once.model_note], ['gpt-6-luna', undefined, undefined]);
+  assert.ok(!once.message.includes('no longer offered'), once.message);
+  store.finish(once.run_id, { success: true, summary: 'x' });
+  await a.call('set_default_model', { model: 'Sonnet' }, caller);
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(stored[UID].model, 'claude-sonnet-5-6', 'the new default was not stored as the current id');
+  assert.equal(stored.other.model, 'gemini-3.6-flash', 'another user\'s stored choice was rewritten');
+  const next = await a.call('run_phone_task', { task: 'open Notes' }, caller);
+  assert.deepEqual([next.model, next.replaced_model], ['claude-sonnet-5-6', undefined]);
+  assert.equal(started.length, 2);
+});
+
+await ok('a stored default this server has never known falls back to the server\'s default, without a note', async () => {
+  const { a, prefs } = storedDefaults({ [UID]: 'gpt-4-turbo-preview', blank: '' });
+  for (const uid of [UID, 'blank', 'nobody']) {
+    assert.equal(prefs.modelFor(uid), 'gpt-6-luna');
+    const status = await a.call('get_phone_status', {}, { uid });
+    assert.deepEqual([status.default_model, status.default_model_note], ['gpt-6-luna', undefined]);
+  }
+});
+
+await ok('a server whose configured default left the menu keeps the family, and says so once for the log', async () => {
+  const sol = createPrefs({ defaultModel: 'gpt-6.1-sol' });
+  assert.equal(sol.serverDefault, 'gpt-6.2-sol', 'a retired CONNECTOR_DEFAULT_MODEL fell back to another family');
+  assert.equal(sol.modelFor('anyone'), 'gpt-6.2-sol');
+  assert.match(sol.serverDefaultNote, /gpt-6\.1-sol is no longer offered; the default is gpt-6\.2-sol/);
+  assert.equal(sol.resolvedFor('anyone').retired, undefined, 'every task would carry a note about the server\'s own setting');
+  assert.equal(createPrefs({ defaultModel: 'claude-sonnet-5-5' }).serverDefault, 'claude-sonnet-5-6');
+  assert.equal(createPrefs({ defaultModel: 'gemini-3.6-flash' }).serverDefault, 'gemini-helium');
+  const cur = createPrefs({ defaultModel: 'gpt-6-luna' });
+  assert.deepEqual([cur.serverDefault, cur.serverDefaultNote], ['gpt-6-luna', null]);
+  const unset = createPrefs({});
+  assert.deepEqual([unset.serverDefault, unset.serverDefaultNote], ['gpt-6-luna', null]);
+  const typo = createPrefs({ defaultModel: 'gpt-9000' });
+  assert.equal(typo.serverDefault, 'gpt-6-luna');
+  assert.match(typo.serverDefaultNote, /"gpt-9000" is not a model this server knows; the default is gpt-6-luna/);
+  // A stored choice still beats the server's default, old or not.
+  const { prefs } = storedDefaults({ [UID]: 'claude-opus-5' }, { serverDefault: 'gpt-6.1-sol' });
+  assert.deepEqual([prefs.modelFor(UID), prefs.modelFor('someone-else')], ['claude-opus-5-6', 'gpt-6.2-sol']);
 });
 
 await ok('an unknown model, or one with no key on the server, is refused BEFORE the phone is touched', async () => {
@@ -969,6 +1215,10 @@ await ok('the tool descriptions list both hybrids and say what "Jev" and "Decisi
   assert.match(text, /Jev hybrid = hybrid-jev/);
   assert.match(text, /Decisions hybrid = hybrid-decisions/);
   assert.match(text, /"Jev" and "Decisions" are hybrids/);
+  for (const d of [text, a.definitions.find((t) => t.name === 'set_default_model').description]) {
+    assert.match(d, /A family name on its own .* means the newest model of that family/);
+    assert.match(d, /If the user names an older version of a model listed here, pass that as they said it too: a version this server used to offer runs on the listed model in its place, and the result says so\./);
+  }
 });
 
 await ok('a hybrid run spawns the agent with the hybrid spec and sticky escalation, and the agent accepts it', () => {

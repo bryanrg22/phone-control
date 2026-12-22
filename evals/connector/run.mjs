@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // run.mjs — connector evals: does an assistant use phone-control's tools correctly?
 //
-//   node evals/connector/run.mjs                              Claude Opus 5.5, 3 trials, OpenAI judge (GPT-6.1 Sol)
-//   node evals/connector/run.mjs --model claude-sonnet-5-5 --trials 5
-//   node evals/connector/run.mjs --assistant openai --model gpt-6-astra    an OpenAI model, Claude judge
+//   node evals/connector/run.mjs                              Claude Opus 5.6, 3 trials, OpenAI judge (GPT-6.1 Sol)
+//   node evals/connector/run.mjs --model claude-sonnet-5-6 --trials 5
+//   node evals/connector/run.mjs --assistant openai --model gpt-6.3-astra    an OpenAI model, Claude judge
 //   node evals/connector/run.mjs --cases hitl,stop            only cases whose id contains these
 //   node evals/connector/run.mjs --assistant oracle --expect all-pass    test the harness itself
 //   node evals/connector/run.mjs --assistant null   --expect all-fail
@@ -59,7 +59,8 @@ const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : dflt; };
 const assistantKind = opt('assistant', 'claude');
 // The assistants that call a model; oracle and null are the harness's own self-tests.
-const MODEL_ASSISTANTS = { claude: { provider: 'anthropic', model: 'claude-opus-5-5', judge: 'openai' }, openai: { provider: 'openai', model: 'gpt-6-astra', judge: 'anthropic' } };
+// The model under test defaults to its family's current one (2026-12-21).
+const MODEL_ASSISTANTS = { claude: { provider: 'anthropic', model: 'claude-opus-5-6', judge: 'openai' }, openai: { provider: 'openai', model: 'gpt-6.3-astra', judge: 'anthropic' } };
 const isModel = assistantKind in MODEL_ASSISTANTS;
 const model = opt('model', isModel ? MODEL_ASSISTANTS[assistantKind].model : null);
 const effort = opt('effort', 'high');
@@ -72,6 +73,13 @@ const judgeProvider = opt('judge', isModel ? MODEL_ASSISTANTS[assistantKind].jud
 // Claude Opus 5.5 judges OpenAI models. (GPT-6 Luna, the cheapest, judged Claude
 // until 2026-10-15 and failed an exemplary partial-success answer with a reason
 // that contradicted itself.)
+// The judges and the simulated user below are the measuring instruments. They
+// deliberately stay on the models the baselines were graded with when the
+// models under test move on: both ids are still served (2026-12-21), and a new
+// judge is adopted by measuring it (judge-agreement.mjs), not by renaming it.
+// GPT-6.2 Sol and Claude Opus 5.6 are their successors; note before switching
+// that Opus 5.6 can end a structured-output reply with
+// stop_reason "schema_enforcement_failed", which evals/lib/judges.mjs does not handle.
 const judgeModel = opt('judge-model', judgeProvider === 'openai' ? 'gpt-6.1-sol' : judgeProvider === 'anthropic' ? 'claude-opus-5-5' : null);
 // A model run with no judge would score every expectation as met: refused,
 // unless asked for explicitly (a smoke test of the mechanics), and then marked.

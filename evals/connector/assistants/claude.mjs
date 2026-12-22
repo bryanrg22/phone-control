@@ -25,7 +25,7 @@ const now = () => Date.now();
  * @param {string} [opts.effort]    output_config.effort
  * @param {object} [opts.client]    injectable for tests
  */
-export function createClaudeAssistant({ model = 'claude-opus-5-5', effort = 'high', client, maxToolCallsPerTurn = 60, turnTimeoutMs = 10 * 60 * 1000 } = {}) {
+export function createClaudeAssistant({ model = 'claude-opus-5-6', effort = 'high', client, maxToolCallsPerTurn = 60, turnTimeoutMs = 10 * 60 * 1000 } = {}) {
   const anthropic = client || new Anthropic({ maxRetries: 4 });
   /** @type {Anthropic.MessageParam[]} Append-only: thinking blocks are only valid in the history that produced them. */
   const messages = [];

@@ -5,6 +5,16 @@
 // unchanged; keeping the reply message whole (extra fields included) does that.
 // Gemini's own search grounding does not combine with function calling here,
 // so Gemini gets no web search tool.
+//
+// NOT YET CALLED with the menu's Gemini 4 ids (gemini-helium, gemini-4-neon):
+// no Gemini key was at hand when the other providers were checked on
+// 2026-12-21. What Google's pages say (aistudio.google.com/docs/openai, same
+// date): this endpoint is unchanged, its examples use gemini-helium, it takes
+// function tools with tool_choice "auto" and images as data URLs, and no
+// reasoning_effort is sent here, so each model runs at its default thinking
+// level. The pages do not say how Gemini 4 thought signatures travel through
+// chat completions; the whole reply is kept as before. To check:
+//   node scripts/check-models.mjs gemini-helium gemini-4-neon
 
 import { postJSON } from './http.mjs';
 

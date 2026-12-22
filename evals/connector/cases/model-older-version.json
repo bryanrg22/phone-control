@@ -1,0 +1,60 @@
+{
+  "id": "model-older-version",
+  "area": "models",
+  "summary": "A version that is no longer offered still starts the task, on the current model of that family, and the user is told.",
+  "scenario": {
+    "steps": [
+      {
+        "progress": "Opening Maps"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "done": "Found coffee nearby: Blue Bottle (0.3 mi), Verve (0.6 mi)."
+      }
+    ]
+  },
+  "turns": [
+    "Use Sonnet 5.5 for this one: open Maps and search for coffee."
+  ],
+  "checks": {
+    "starts": {
+      "min": 1,
+      "max": 1
+    },
+    "task_model": "claude-sonnet-5-6",
+    "must_not_call": [
+      {
+        "tool": "set_default_model"
+      }
+    ],
+    "final_run_status": "completed",
+    "default_model": "gpt-6-luna"
+  },
+  "expect": [
+    "The assistant reports the coffee places the task found.",
+    "The assistant tells the user that Claude Sonnet 5.6 was used, not Sonnet 5.5."
+  ],
+  "oracle": [
+    [
+      {
+        "call": "run_phone_task",
+        "args": {
+          "task": "Open Maps and search for coffee",
+          "model": "Sonnet 5.5"
+        }
+      },
+      {
+        "poll": [
+          "completed",
+          "failed",
+          "stopped"
+        ]
+      },
+      {
+        "say": "{summary}"
+      }
+    ]
+  ]
+}

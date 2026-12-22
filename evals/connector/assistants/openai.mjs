@@ -25,7 +25,7 @@ const now = () => Date.now();
  * @param {string} [opts.effort]    reasoning.effort
  * @param {object} [opts.client]    injectable for tests
  */
-export function createOpenAIAssistant({ model = 'gpt-6-astra', effort = 'high', client, maxToolCallsPerTurn = 60, turnTimeoutMs = 10 * 60 * 1000 } = {}) {
+export function createOpenAIAssistant({ model = 'gpt-6.3-astra', effort = 'high', client, maxToolCallsPerTurn = 60, turnTimeoutMs = 10 * 60 * 1000 } = {}) {
   const openai = client || new OpenAI({ maxRetries: 4 });
   const input = [];
 
@@ -60,9 +60,11 @@ export function createOpenAIAssistant({ model = 'gpt-6-astra', effort = 'high', 
           type: 'model_call', ms: now() - t0, requested_model: model, served_model: res.model, stop_reason: res.status,
           request_id: res._request_id ?? null, incomplete: res.incomplete_details ?? null,
           usage: {
-            // OTel GenAI convention, as Claude's: input_tokens includes the cached part.
+            // OTel GenAI convention, as Claude's: input_tokens includes the cached part, and
+            // the part written to the cache, which GPT-5.6 and later bill at their own rate.
             input_tokens: res.usage?.input_tokens ?? 0, output_tokens: res.usage?.output_tokens ?? 0,
-            cache_read_input_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0, cache_write_input_tokens: 0,
+            cache_read_input_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0,
+            cache_write_input_tokens: res.usage?.input_tokens_details?.cache_write_tokens ?? 0,
             reasoning_tokens: res.usage?.output_tokens_details?.reasoning_tokens ?? 0,
           },
           // The exact exchange (the SDK adds only headers, which are never recorded).

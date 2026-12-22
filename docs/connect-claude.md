@@ -43,7 +43,7 @@ The model that looks at the screen and taps is separate from the Claude model yo
 - *"Use Sonnet for this one."* — this task only.
 - *"From now on use Luna on my phone."* — changes your default.
 
-A model can be used only if its provider's API key is in `/etc/phone-control/keys.env`. The list is in `server/src/models.mjs`.
+A model can be used only if its provider's API key is in `/etc/phone-control/keys.env`. The list is in `server/src/models.mjs`: one model per family, its newest. A family's name ("Sonnet", "Sol", "Flash") means that one. If you name an older version ("Sonnet 5.5"), or your default is one, the family's current model is used and the answer says so.
 
 ### Stopping
 

@@ -1,6 +1,6 @@
 // providers/index.mjs — one model client per provider, all with the same shape:
 //
-//   const model = createModel({ provider: 'anthropic', model: 'claude-opus-5-5', apiKey });
+//   const model = createModel({ provider: 'anthropic', model: 'claude-opus-5-6', apiKey });
 //   const r = await model.complete({ messages, tools, onlyTools });
 //   r.message          the assistant message, in the loop's format
 //   r.usage            { input_tokens (incl. cached), output_tokens, cache_read_input_tokens, cache_write_input_tokens, reasoning_output_tokens }

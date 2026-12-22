@@ -5,6 +5,16 @@
 // items (encrypted) are kept on the assistant message and sent back, which is
 // how a reasoning model keeps its own thinking across tool calls without
 // server-side state. Shapes from developers.openai.com.
+//
+// The Responses API is the one that matters here: on GPT-6.2 Sol and GPT-6.1
+// Terra "tool calling requires the Responses API" (their model pages), and
+// Chat Completions takes tools only with reasoning off. Reasoning effort is
+// sent only when asked for (--effort low|medium|high|max, never "none", which
+// GPT-6.2 Sol refuses with a 400); otherwise the model's own default applies
+// (medium). Checked with real requests on 2026-12-21 (scripts/check-models.mjs):
+// gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra and gpt-6-luna each took this
+// request with an image, called the tool, and took the tool's result with the
+// reasoning items sent back, at the default effort and at low, high and max.
 
 import { postJSON } from './http.mjs';
 
@@ -70,8 +80,10 @@ export function createOpenAI({ model, apiKey, nativeWebSearch = true, temperatur
         finishReasons: [r.json.status === 'incomplete' ? (r.json.incomplete_details?.reason || 'incomplete') : r.json.status].filter(Boolean),
         responseId: r.json.id ?? null,
         responseModel: r.json.model ?? null,
-        // OpenAI's input_tokens already include the cached part, as OTel GenAI defines it.
-        usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read_input_tokens: u.input_tokens_details?.cached_tokens || 0, cache_write_input_tokens: null, reasoning_output_tokens: u.output_tokens_details?.reasoning_tokens ?? null },
+        // OpenAI's input_tokens already include the cached part, as OTel GenAI defines it,
+        // and the part written to the cache, which GPT-5.6 and later bill at their own
+        // rate and report as cache_write_tokens (seen in real responses, 2026-12-21).
+        usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read_input_tokens: u.input_tokens_details?.cached_tokens || 0, cache_write_input_tokens: u.input_tokens_details?.cache_write_tokens ?? null, reasoning_output_tokens: u.output_tokens_details?.reasoning_tokens ?? null },
         raw: { url, request: body, response: r.json, status: r.status, attempts: r.attempts },
       };
     },

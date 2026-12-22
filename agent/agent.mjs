@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agent.mjs — operate the iPhone until a task is done. See README.md in this directory.
 //
-//   node agent/agent.mjs "<task>" --provider anthropic --model claude-opus-5-5 --driver-host 100.64.0.11
+//   node agent/agent.mjs "<task>" --provider anthropic --model claude-opus-5-6 --driver-host 100.64.0.11
 //
 // This file only wires the parts together and turns the outcome into events
 // and an exit code; the loop itself is loop.mjs.
