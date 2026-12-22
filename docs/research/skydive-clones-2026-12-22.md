@@ -37,7 +37,27 @@ Their own CI on their own pushes to the main branch: Freefall passed 10 of its l
 
 Its README says it tried XCTest's automation mode to read switch states and dropped it: a passcode prompt on some sessions, slow starts, and an automation indicator that sometimes stayed after Stop.
 
-**Checked on our phone (*ours*):** the iPhone 15 Pro on iOS 27.3 lists the same services over the tunnel our server already holds: `com.apple.coredevice.hid.indigo`, `hid.universalhidservice`, `screencaptureservice`, `displayservice`, `appservice` (167 services listed). Not checked: whether our pairing is accepted by them, or whether a touch sent that way lands. The public `idevice` library notes that the phone drops these touches unless a display stream is open.
+**Tried on our phone from our server (*ours*, 22 December):** a 200-line test tool on top of the public `idevice` library, run on the server over the tunnel it already holds, with no XCTest session open.
+
+| | Device Hub, from the server | XCTest runner (today's task records) |
+|---|---|---|
+| Pairing | Our existing one is accepted; five touch surfaces listed | — |
+| Tap | 51 ms to send; first changed video frame 165 to 190 ms later (2 taps) | 392 ms median (12) |
+| Scroll (drag) | 636 ms for 30 samples, length and speed are ours to choose | 987 ms median (19) |
+| Home button | 80 ms to send; first changed frame about 0.53 s later (2) | — |
+| Looking, one picture | Screenshot service: 2.5 to 11 s, PNG only, 1.2 to 5 MB, through a Tailscale relay | 169 ms median, about 0.1 MB JPEG (87) |
+| Looking, video | 57 frames a second, 1184 x 2576 HEVC, decodes with ffmpeg; 3.0 MB in 13 s with four screen changes | none |
+| Start-up | 1.3 to 1.7 s (service list, stream, touch services, a 0.3 s wait) | 13 to 16 s from task start to the first request (3 tasks) |
+| Element list | none | 622 ms median (107) |
+
+What the test showed about the rules:
+
+- A touch sent with the video stream closed is accepted by the service and does nothing. With the stream open it lands. So the stream is required, as `idevice` says.
+- A touch sent straight after connecting the touch service also does nothing; 0.3 s later it lands.
+- The stream ran 13 s with no feedback packets sent back.
+- No "Automation Running" text appears in a screenshot taken during the session. What the Dynamic Island shows to the eye was not checked.
+
+Not checked: typing; a session longer than 13 s; whether the microphone and camera are off while the stream is open (an Apple engineer's note says they are); the phone locked; Device Hub and XCTest open together; the cost of decoding this video on a one-CPU server; how a tap is aimed without the element list.
 
 **Timed from a filmed demo, 3 frames a second, one take each:** Home 1.1 s after the speaker stops; Camera open 1.7 to 2.0 s; back to Home about 1.4 s; Voicemail from the Home Screen about 4 s. Ours takes 2.6 s for a decision-model step and 5.7 s for an LLM swipe, after about 15 s to start a task.
 
