@@ -472,6 +472,8 @@ export function describeRpc(payload) {
     if (method === 'tools/call') return `tools/call ${String(m?.params?.name ?? '?').slice(0, 40)}`;
     // Which protocol revision a client asks for decides what it expects of us.
     if (method === 'initialize') return `initialize (protocol ${String(m?.params?.protocolVersion ?? '?').slice(0, 20)})`;
+    // Which request the chat gave up on, and why it says so: this is the Stop button.
+    if (method === 'notifications/cancelled') return `notifications/cancelled (request ${String(m?.params?.requestId ?? '?').slice(0, 40)}${typeof m?.params?.reason === 'string' ? `, "${m.params.reason.slice(0, 80)}"` : ''})`;
     return method;
   };
   return Array.isArray(payload) ? payload.map(one).join(', ') : one(payload);
@@ -587,6 +589,7 @@ export function buildProductionApp(env = process.env) {
   });
   const launchAgent = ({ run, device, model, record }) => startAgentProcess({
     run, store, repoRoot: agentRoot, record,
+    deferDeviceLost: true,            // the task runner asks the supervisor why the phone went quiet
     driverHost: device.address,
     driverPort: Number(env.CONNECTOR_RUNNER_PORT || 22087),
     provider: model.provider,

@@ -246,7 +246,8 @@ await ok('stopped on the phone (both volume buttons) mid-task: said in those wor
   const gone = { runnerHealthy: false, phoneNet: 'wifi', tunnelState: 'live', lastSession: { endedOnDevice: true } };
   const w = world({ statuses: [READY], inspects: [{ runnerHealthy: true }, gone, gone] });
   await w.start();
-  assert.equal(w.view().status, 'failed');
+  assert.equal(w.view().status, 'stopped');           // the person's own doing, not a failure
+  assert.equal(w.view().success, false);
   assert.match(w.view().summary, /stopped on the phone/);
   assert.deepEqual(w.calls.kill, ['SIGTERM'], 'the agent kept running against a phone with no runner');
   assert.equal(w.calls.suspend.length, 1);
@@ -345,6 +346,180 @@ await ok('a dropped check followed by a fresh one is forgiven', async () => {
   w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
   await done;
   assert.equal(w.view().status, 'completed');
+});
+
+// ─── the chat says it cancelled a call: the Stop button ───────────────────────
+
+await ok('Stop pressed in the chat ends the task 3 s after the notice, not after 30 s of silence (run_mxxxdk5w02)', async () => {
+  assert.equal(TASK_LIMITS.cancelGraceMs, 3 * 1000);
+  let t = 1_000_000;
+  const store = createRunStore({ now: () => t });
+  const proc = new EventEmitter(); const killed = []; proc.kill = (sig) => { killed.push(sig); };
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => ({ proc }),
+  });
+  const run = store.create({ uid: UID, task: 'book the 1:20 slot', meta: { model: LUNA.id } });
+  store.polled(run.id);
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  for (let i = 0; i < 200; i++) await tick();
+  const at = t;
+  store.clientCancelled(run.id);                      // notifications/cancelled arrived; no check is waiting
+  t = at + 2_500;
+  for (let i = 0; i < 200; i++) await tick();
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'stopped inside the grace: a chat that cancels one call and makes another would lose its task');
+  t = at + 3_200;
+  for (let i = 0; i < 200; i++) await tick();
+  assert.equal(store._raw(run.id).status, 'stopped', 'the phone kept going after Stop was pressed');
+  assert.match(store._raw(run.id).summary, /Stop was pressed in the chat/);
+  assert.deepEqual(killed, ['SIGTERM'], 'the agent was not told to stop');
+  proc.emit('close', null);
+  await settled(done);
+});
+
+await ok('a cancelled call followed by a fresh status check is forgiven', async () => {
+  let t = 1_000_000;
+  const store = createRunStore({ now: () => t });
+  const proc = new EventEmitter(); const killed = []; proc.kill = (sig) => { killed.push(sig); };
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => ({ proc }),
+  });
+  const run = store.create({ uid: UID, task: 'book the 1:20 slot', meta: { model: LUNA.id } });
+  store.polled(run.id);
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  for (let i = 0; i < 200; i++) await tick();
+  const at = t;
+  store.clientCancelled(run.id);
+  t = at + 1_000;
+  store.polled(run.id);                               // the chat is still there: it checked again
+  t = at + 20_000;
+  for (let i = 0; i < 200; i++) await tick();
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'one cancelled call killed a task the chat was still following');
+  assert.equal(store._raw(run.id).clientCancelledAt, null);
+  store.finish(run.id, { success: true, summary: 'done' }); proc.emit('close', 0);
+  await settled(done);
+});
+
+await ok('a cancel while a status check is still waiting does not stop the task: someone is listening', async () => {
+  let t = 1_000_000;
+  const store = createRunStore({ now: () => t });
+  const proc = new EventEmitter(); const killed = []; proc.kill = (sig) => { killed.push(sig); };
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => ({ proc }),
+  });
+  const run = store.create({ uid: UID, task: 'book the 1:20 slot', meta: { model: LUNA.id } });
+  store.polled(run.id);
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  for (let i = 0; i < 200; i++) await tick();
+  const at = t;
+  store.checkBegan(run.id);                           // a second chat's check is waiting on this run
+  store.clientCancelled(run.id);
+  t = at + 8_000;
+  for (let i = 0; i < 200; i++) await tick();
+  assert.notEqual(store._raw(run.id).status, 'stopped', 'a waiting status check was ignored');
+  store.checkEnded(run.id);                           // that check ends without a new one: now nobody is
+  for (let i = 0; i < 200; i++) await tick();
+  assert.equal(store._raw(run.id).status, 'stopped');
+  proc.emit('close', null);
+  await settled(done);
+});
+
+await ok('Stop pressed while the task waits for the user\'s answer does not end it', async () => {
+  let t = 1_000_000;
+  const store = createRunStore({ now: () => t });
+  const proc = new EventEmitter(); const killed = []; proc.kill = (sig) => { killed.push(sig); };
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => ({ locked: false }), prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => ({ proc }),
+  });
+  const run = store.create({ uid: UID, task: 'book the 1:20 slot', meta: { model: LUNA.id } });
+  store.polled(run.id);
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  for (let i = 0; i < 200; i++) await tick();
+  store.ask(run.id, { question: 'Which Sam?', options: ['Sam Chen', 'Sam Ortiz'] });
+  store.clientCancelled(run.id);
+  t += 60_000;
+  for (let i = 0; i < 200; i++) await tick();
+  assert.equal(store._raw(run.id).status, 'awaiting_answer');
+  store.finish(run.id, { success: false, summary: 'x' }); proc.emit('close', 1);
+  await settled(done);
+});
+
+// ─── the agent says the phone stopped answering ───────────────────────────────
+
+const lostWorld = (inspects) => {
+  let t = 1_000_000; let i = 0; let run = null;
+  const store = createRunStore({ now: () => t });
+  const proc = new EventEmitter(); proc.kill = () => {};
+  const order = [];
+  const runner = createTaskRunner({
+    // The watchdog (watchEveryMs) never gets a turn here: these tests are about the agent's own report.
+    store, now: () => t, sleep: async (ms) => { if (ms >= 1e9) return new Promise(() => {}); t += Math.min(ms, 50); await tick(); }, returnApp: 'com.anthropic.claude',
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: {
+      // Healthy while the agent works (the watchdog's readings); the scripted answers once the agent has reported the loss.
+      inspect: async () => { order.push('inspect'); return inspects[Math.min(i++, inspects.length - 1)]; },
+      screenState: async () => ({ locked: false }), prepareScreen: async () => null, cancelArm: async () => false,
+      launchApp: async (w, id) => { order.push(`launch ${id}`); return { launched: true, via: 'tunnel', foreground: null }; },
+      suspend: async () => { order.push('suspend'); return { suspended: true }; },
+    },
+    startAgent: () => ({ proc }),
+    limits: { watchEveryMs: 1e9, abandonMs: 1e9, dropGraceMs: 1e9, lostRecheckMs: 10 },
+  });
+  run = store.create({ uid: UID, task: 'book the 1:20 slot', meta: { model: LUNA.id } });
+  return { store, runner, run, proc, order, start: () => runner.start({ run, uid: UID, model: LUNA }), poll: () => store.polled(run.id) };
+};
+
+await ok('the agent loses the phone and the session was ended on the phone: "stopped", in those words, and the chat app is brought back', async () => {
+  const w = lostWorld([{ runnerHealthy: false, phoneNet: 'wifi', lastSession: { endedOnDevice: true } }]);
+  const done = w.start();
+  for (let i = 0; i < 50; i++) { w.poll(); await tick(); }
+  w.store.progress(w.run.id, { step: 7 });
+  w.store.deviceLost(w.run.id, 'automation on the phone stopped answering (ECONNREFUSED)');
+  w.proc.emit('close', 43);
+  for (let i = 0; i < 400 && !['stopped', 'failed'].includes(w.store._raw(w.run.id).status); i++) { w.poll(); await tick(); }
+  await settled(done);
+  const r = w.store._raw(w.run.id);
+  assert.equal(r.status, 'stopped', 'a task the person stopped on the phone was reported as a failure');
+  assert.match(r.summary, /stopped on the phone itself \(both volume buttons were held\), so the task ended at step 7/);
+  assert.equal(r.success, false);
+  assert.deepEqual(w.order.filter((o) => o !== 'inspect'), ['launch com.anthropic.claude', 'suspend'], 'the person was not put back in the chat');
+});
+
+await ok('the agent loses the phone and it is out of reach: a lost connection, and a failure', async () => {
+  const w = lostWorld([{ runnerHealthy: false, phoneNet: 'unreachable', lastSession: { endedOnDevice: false } }]);
+  const done = w.start();
+  for (let i = 0; i < 50; i++) { w.poll(); await tick(); }
+  w.store.deviceLost(w.run.id, 'EHOSTUNREACH');
+  w.proc.emit('close', 43);
+  await settled(done);
+  assert.equal(w.store._raw(w.run.id).status, 'failed');
+  assert.match(w.store._raw(w.run.id).summary, /connection to your phone was lost/);
+});
+
+await ok('the session log trails the failed request: the supervisor is asked a second time before the ending is worded', async () => {
+  const w = lostWorld([
+    { runnerHealthy: false, phoneNet: 'wifi', lastSession: { endedOnDevice: false } },
+    { runnerHealthy: false, phoneNet: 'wifi', lastSession: { endedOnDevice: true } },
+  ]);
+  const done = w.start();
+  for (let i = 0; i < 50; i++) { w.poll(); await tick(); }
+  w.store.deviceLost(w.run.id, 'ECONNREFUSED');
+  w.proc.emit('close', 43);
+  for (let i = 0; i < 400 && w.store._raw(w.run.id).status !== 'stopped'; i++) { w.poll(); await tick(); }
+  await settled(done);
+  assert.equal(w.store._raw(w.run.id).status, 'stopped');
+  assert.equal(w.order.filter((o) => o === 'inspect').length, 2);
 });
 
 await ok('the default leash is 30 s: a Stop pressed between two checks ends the task at 30 s of silence, not 60 (run_mvcvrrv701)', async () => {

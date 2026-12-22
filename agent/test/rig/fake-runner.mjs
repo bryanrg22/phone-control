@@ -24,7 +24,7 @@ export const tree = (...children) => ({ axElement: { ...el('', { x: 0, y: 0, w: 
  * @param {(state) => object} [opts.screen]   the element tree for the current state
  * @param {boolean} [opts.dead]               every route fails (a runner that died)
  */
-export async function startFakeRunner({ screen = () => tree(el('Home')), dead = false } = {}) {
+export async function startFakeRunner({ screen = () => tree(el('Home')), dead = false, port = 0 } = {}) {
   const calls = [];
   const state = { app: 'com.apple.springboard', typed: '', dead };
   const png = await sharp({ create: { width: 402, height: 874, channels: 3, background: { r: 30, g: 30, b: 30 } } }).png().toBuffer();
@@ -51,7 +51,7 @@ export async function startFakeRunner({ screen = () => tree(el('Home')), dead = 
       }
     });
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
   return {
     port: server.address().port,
     calls,

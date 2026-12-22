@@ -133,6 +133,9 @@ export const TOOL_DEFINITIONS = [
   },
 ];
 
+/** The abort reason of a call the chat cancelled by name (as against a connection that went away). */
+export const CANCELLED = 'cancelled-by-chat';
+
 // Present only when the connector keeps per-user preferences.
 export const PREFERENCE_TOOL_DEFINITIONS = [
   {
@@ -294,15 +297,23 @@ export function createToolApi({
       // of answering the same thing over and over. The chat is "listening" for
       // as long as these calls keep arriving; one cut off mid-wait is noted.
       const raw = () => store._raw(r.run_id);
-      const cancelled = () => { store.clientDropped?.(r.run_id); return { ok: false, error: 'cancelled', message: 'The status check was cancelled.' }; };
+      // Two ways a check ends early: the chat said it cancelled the call
+      // (notifications/cancelled: the Stop button), or the connection went away.
+      const cancelled = () => {
+        if (signal?.reason === CANCELLED) store.clientCancelled?.(r.run_id); else store.clientDropped?.(r.run_id);
+        return { ok: false, error: 'cancelled', message: 'The status check was cancelled.' };
+      };
       store.polled?.(r.run_id);
       const seen = raw()?.rev;
       const waitable = (s) => s === 'starting' || s === 'running';
       const deadline = now() + statusWaitMs;
-      while (statusWaitMs > 0 && waitable(raw()?.status) && raw()?.rev === seen && now() < deadline) {
-        if (signal?.aborted) return cancelled();
-        await sleep(250);
-      }
+      store.checkBegan?.(r.run_id);
+      try {
+        while (statusWaitMs > 0 && waitable(raw()?.status) && raw()?.rev === seen && now() < deadline) {
+          if (signal?.aborted) return cancelled();
+          await sleep(250);
+        }
+      } finally { store.checkEnded?.(r.run_id); }
       if (signal?.aborted) return cancelled();
       store.polled?.(r.run_id);
       r = store.get(r.run_id, uid) || r;
@@ -382,6 +393,22 @@ export function createToolApi({
       ...(prefs ? PREFERENCE_TOOL_DEFINITIONS : []),
     ],
     instructions: SERVER_INSTRUCTIONS,
+    /**
+     * The chat sent notifications/cancelled: it gave up on a call, which is
+     * what pressing Stop does. If this person has a task going, note it; the
+     * task runner stops the task unless a new status check arrives first.
+     * @returns {string|null} the run it was noted on
+     */
+    chatCancelled(caller, { requestId = null, reason = null, matched = null } = {}) {
+      if (!caller?.uid) return null;
+      const active = store.activeFor?.(caller.uid) || null;   // the public view: { run_id, status, step, … }
+      const runId = active?.run_id || null;
+      log(`chat cancelled a call (request ${requestId ?? '?'}${reason ? `, reason "${reason}"` : ''}; ${matched ? `${matched} was waiting` : 'nothing was waiting'})${runId ? `, while ${runId} is ${active.status}` : ', no task going'}`);
+      if (!runId) return null;
+      store.clientCancelled?.(runId);
+      try { records?.of(runId).event('chat.cancelled', { request_id: requestId, reason, call_in_flight: matched, run_status: active.status, step: active.step }); } catch { /* a record must never break a call */ }
+      return runId;
+    },
     has: (name) => Object.prototype.hasOwnProperty.call(handlers, name),
     /**
      * @param {string} name

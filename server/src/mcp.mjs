@@ -59,7 +59,13 @@ const rpcError = (id, code, message, data) => ({
  * @param {object} deps.api        createToolApi(...) result
  * @param {object} [deps.serverInfo]
  */
-export function createMcpHandler({ api, serverInfo = { name: 'phone-control', title: 'Phone Control', version: releaseOf() || '0.0.0' } }) {
+export function createMcpHandler({ api, serverInfo = { name: 'phone-control', title: 'Phone Control', version: releaseOf() || '0.0.0' }, cancelReason = 'cancelled-by-chat' }) {
+  // Tool calls being answered right now, by who asked and the JSON-RPC id they
+  // gave. This is the one thing kept between requests: notifications/cancelled
+  // names a request id and nothing else, and it arrives as a request of its own.
+  const inFlight = new Map();
+  const keyOf = (caller, id) => `${caller?.uid}\u0000${typeof id}:${id}`;
+
   /**
    * @param {object} msg     a parsed JSON-RPC message
    * @param {{uid: string, email?: string}} caller
@@ -88,8 +94,25 @@ export function createMcpHandler({ api, serverInfo = { name: 'phone-control', ti
 
       // Notifications carry no id and MUST NOT be answered.
       case 'notifications/initialized':
-      case 'notifications/cancelled':
         return null;
+
+      // "I no longer want the answer to request N": what a chat sends when the
+      // person presses Stop. The call, if it is still waiting, is ended; and the
+      // tools are told, because a phone task that this chat started must stop
+      // too (the chat itself will not call stop_run: it has been stopped).
+      case 'notifications/cancelled': {
+        const requestId = params?.requestId;
+        const hit = requestId === undefined || requestId === null ? null : inFlight.get(keyOf(caller, requestId));
+        if (hit) hit.controller.abort(cancelReason);
+        try {
+          api.chatCancelled?.(caller, {
+            requestId: requestId ?? null,
+            reason: typeof params?.reason === 'string' ? params.reason.slice(0, 200) : null,
+            matched: hit ? hit.tool : null,
+          });
+        } catch { /* a notification is never answered, whatever happens */ }
+        return null;
+      }
 
       case 'ping':
         return isNotification ? null : rpcResult(msg.id, {});
@@ -104,10 +127,21 @@ export function createMcpHandler({ api, serverInfo = { name: 'phone-control', ti
         if (typeof name !== 'string' || !api.has(name)) {
           return rpcError(msg.id, JSONRPC_ERRORS.invalidParams, `unknown tool: ${name}`);
         }
+        // The call ends early when the connection goes away (the caller's own
+        // signal) or when the chat cancels it by id (above).
+        const controller = new AbortController();
+        const outer = caller?.signal;
+        const onOuter = () => controller.abort(outer.reason);
+        if (outer?.aborted) onOuter(); else outer?.addEventListener?.('abort', onOuter, { once: true });
+        const key = isNotification ? null : keyOf(caller, msg.id);
+        const entry = { controller, tool: name };
+        if (key) inFlight.set(key, entry);
         let result;
         try {
-          result = await api.call(name, params.arguments || {}, caller);
+          result = await api.call(name, params.arguments || {}, { ...caller, signal: controller.signal });
         } catch (e) {
+          if (key && inFlight.get(key) === entry) inFlight.delete(key);
+          outer?.removeEventListener?.('abort', onOuter);
           // A tool that throws is a TOOL error, not a protocol error: the model
           // should see it and adapt, not have the connection reported broken.
           return rpcResult(msg.id, {
@@ -115,6 +149,8 @@ export function createMcpHandler({ api, serverInfo = { name: 'phone-control', ti
             isError: true,
           });
         }
+        if (key && inFlight.get(key) === entry) inFlight.delete(key);
+        outer?.removeEventListener?.('abort', onOuter);
         // Text-only on purpose: `structuredContent` is only safe to send
         // alongside a declared outputSchema, and every client handles a JSON
         // string in a text block.

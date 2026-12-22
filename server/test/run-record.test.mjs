@@ -21,7 +21,7 @@ import { run as phonectl, parseArgs } from '../bin/phonectl.mjs';
 import { parseTraceparent } from '../../agent/record.mjs';
 import { toolUse } from '../../agent/test/rig/fake-model.mjs';
 import { tree, el } from '../../agent/test/rig/fake-runner.mjs';
-import { wholeTask } from './rig/whole-task.mjs';
+import { wholeTask, CALLER } from './rig/whole-task.mjs';
 
 let passed = 0;
 async function ok(name, fn) {
@@ -498,6 +498,71 @@ await ok('the chat stops following: the record says so, with how long it had bee
   assert.ok(gone.attributes.ms_since_last_status_check >= 400);
   assert.ok(report.problems.some((p) => /chat stopped following/.test(p)), report.problems.join('\n'));
   assert.equal(report.totals.status_checks, 0);
+  assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
+  t.cleanup();
+});
+
+await ok('Stop is pressed in the chat mid-task: the agent is ended within the grace, and the record shows the notice and what it did', async () => {
+  let cancelledAt = 0; let agentGoneAt = 0; let phoneCallsAtStop = 0;
+  const taps = Array.from({ length: 30 }, () => toolUse('tap', { x: 50, y: 50 }));
+  const t = await wholeTask({
+    ...CLOCK, script: taps, maxSteps: 30, limits: { cancelGraceMs: 300, clientCheckMs: 50, abandonMs: 600000, dropGraceMs: 600000 },
+    chat: async ({ mcp, runId, runner, agent, sleep, store }) => {
+      const status = (id) => mcp.handle({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_run_status', arguments: { run_id: runId } } }, CALLER);
+      for (let i = 1; i <= 400 && !(store._raw(runId)?.step >= 2); i++) await status(i);   // followed, until the agent is at work
+      agent().once('close', () => { agentGoneAt = Date.now(); phoneCallsAtStop = runner.calls.length; });
+      await status(900);                                              // answered…
+      cancelledAt = Date.now();
+      await mcp.handle({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 900, reason: 'User requested cancellation' } }, CALLER);   // …then Stop: nothing is waiting
+      for (let i = 0; i < 200 && !agentGoneAt; i++) await sleep(20); // the chat is stopped: it asks nothing more
+      await sleep(300);
+      assert.equal(runner.calls.length, phoneCallsAtStop, 'the phone was still being driven after the agent was ended');
+    },
+  });
+  assert.ok(agentGoneAt, 'the agent went on after Stop');
+  assert.ok(agentGoneAt - cancelledAt < 2000, `the agent ran for ${agentGoneAt - cancelledAt} ms after Stop (grace 300 ms)`);
+  assert.equal(t.view.status, 'stopped');
+  assert.match(t.view.summary, /Stop was pressed in the chat/);
+  const server = linesOf(join(t.dir, 'server.jsonl'));
+  const notice = server.find((r) => r.name === 'chat.cancelled');
+  assert.deepEqual([notice?.attributes.request_id, notice?.attributes.reason, notice?.attributes.call_in_flight, notice?.attributes.run_status], [900, 'User requested cancellation', null, 'running']);
+  const stop = server.find((r) => r.name === 'abandoned');
+  assert.equal(stop?.attributes.chat_cancelled, true);
+  assert.ok(stop.attributes.ms_since_chat_cancelled >= 300 && stop.attributes.ms_since_chat_cancelled < 1500, String(stop.attributes.ms_since_chat_cancelled));
+  assert.deepEqual(server.filter((r) => r.record === 'span' && ['return_to_app', 'suspend'].includes(r.name)).map((r) => r.name), ['return_to_app', 'suspend'], 'the phone was not left clean');
+  const report = readRun(t.dir);
+  const shown = renderRun(report).join('\n');
+  assert.match(shown, /STOP: the chat cancelled a call\s+request 900 "User requested cancellation"; no call was waiting; task running at step \d+/);
+  assert.match(shown, /STOPPED from the chat/);
+  assert.ok(report.problems.some((p) => /Stop was pressed in the chat/.test(p)), report.problems.join('\n'));
+  assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
+  t.cleanup();
+});
+
+await ok('automation is ended on the phone mid-task: the agent asks the model nothing more, and the task ends "stopped on the phone"', async () => {
+  let ctx = null;
+  const GONE = { runnerHealthy: false, phoneNet: 'wifi', lastSession: { endedOnDevice: true } };
+  const launched = [];
+  const t = await wholeTask({
+    ...CLOCK,
+    script: ({ runner }) => [toolUse('openApp', { appName: 'Clock' }), () => { runner.drop(); return toolUse('tap', { x: 50, y: 50 }); }, toolUse('taskFailed', { reason: 'I could not leave the app and a retry failed with a fetch error.' })],
+    onAgent: (c) => { ctx = c; },
+    // The watchdog reads "healthy" throughout: what is tested is the agent's own report.
+    supervisor: { inspect: async () => (ctx?.store._raw(ctx.run.id)?.deviceLost ? GONE : { runnerHealthy: true, phoneNet: 'wifi' }), launchApp: async (w, id) => { launched.push(id); return { launched: true, via: 'tunnel', foreground: null }; } },
+  });
+  assert.equal(t.model.requests.length, 2, `the model was asked ${t.model.requests.length} times: after the phone was gone it was asked again and could make up an account of it (run_mxxxdk5w02)`);
+  assert.equal(t.view.status, 'stopped');
+  assert.equal(t.view.success, false);
+  assert.match(t.view.summary, /stopped on the phone itself \(both volume buttons were held\), so the task ended at step 2/);
+  assert.deepEqual(launched, ['com.anthropic.claude'], 'the person was not put back in the chat');
+  const server = linesOf(join(t.dir, 'server.jsonl'));
+  const agent = server.find((r) => r.record === 'span' && r.name === 'agent');
+  assert.equal(agent.attributes.exit_code, 43);
+  assert.ok(server.some((r) => r.record === 'span' && r.name === 'why_lost'), 'the server did not ask why the phone went quiet');
+  const manifest = JSON.parse(readFileSync(join(t.dir, 'agent', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.outcome.status, 'device_lost');
+  assert.match(manifest.outcome.reason, /stopped answering \((ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET)\)/);
+  const report = readRun(t.dir);
   assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
   t.cleanup();
 });

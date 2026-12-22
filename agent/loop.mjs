@@ -22,6 +22,7 @@ import { taskMessage, FINAL_STEP, NO_TOOL_CALL } from './prompt.mjs';
 import { historyLine } from './context.mjs';
 import { executeToolCalls } from './execute.mjs';
 import { appOnScreen } from './elements.mjs';
+import { lostReason } from './device.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEVICE_ERRORS_TO_GIVE_UP = 4;     // consecutive steps in which the device itself failed
@@ -48,7 +49,12 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
     return check.stop;
   }
 
+  /** After a failure on the phone: if the runner is gone, the run ends here, without another model request. */
+  const lost = async (step) => { const code = await device.gone?.(); return code ? { status: 'device_lost', reason: lostReason(code), steps: step } : null; };
+
   try { await look(0, taskMessage(task, '').replace(/\s+$/, '')); } catch (e) {
+    const out = await lost(0);
+    if (out) return out;
     log(`[observe] the first screen could not be read: ${e.message}`);
     context.say(`Task: ${task}\n\n(The screen could not be read yet.)`);
   }
@@ -102,6 +108,8 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
     if (concluded?.failed) return { status: 'failed', reason: concluded.failed.reason, steps: step };
 
     if (deviceFailed) {
+      const out = await lost(step);
+      if (out) return out;
       deviceErrorSteps += 1;
       if (deviceErrorSteps >= DEVICE_ERRORS_TO_GIVE_UP) {
         return { status: 'device_lost', reason: `the phone stopped answering: ${deviceErrorSteps} steps in a row failed on the device`, steps: step };
@@ -115,6 +123,8 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
         const stop = await look(step, 'Here is the current screen. Continue with the task.');
         if (stop) return { status: 'no_progress', reason: `no progress: ${stop}`, steps: step };
       } catch (e) {
+        const out = await lost(step);
+        if (out) return out;
         log(`[observe] screenshot failed: ${e.message}`);
         context.say('Screenshot failed. Try a different approach.');
       }

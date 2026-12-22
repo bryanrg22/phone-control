@@ -42,7 +42,16 @@ export const TASK_LIMITS = {
   // A status check that was CUT OFF mid-wait (the Stop button) and not followed
   // by another one is a much stronger sign, so it gets a much shorter leash.
   dropGraceMs: 15 * 1000,
-  clientCheckMs: 3000,
+  // The chat SAID it cancelled a call (notifications/cancelled): that is the
+  // Stop button, and the Claude app sends it without closing the connection,
+  // so dropGraceMs never saw it. In the run that showed this (run_mxxxdk5w02,
+  // 2026-12-21) the notice arrived, was ignored, and the agent took six more
+  // steps over 25 s until the person stopped it on the phone. The grace is for
+  // a chat that cancels one call and at once makes another: a healthy chat's
+  // next status check follows the last within about 3 s (1.2-2.5 s measured).
+  cancelGraceMs: 3 * 1000,
+  clientCheckMs: 1000,
+  lostRecheckMs: 1500,
 };
 
 export function createTaskRunner({
@@ -68,6 +77,8 @@ export function createTaskRunner({
     const r = store._raw(run.id);
     if (!r || r.status === 'awaiting_answer') return null;
     const t = now();
+    // A status check that is waiting right now means a chat is listening, whatever was cancelled.
+    if (r.clientCancelledAt && !r.checksInFlight && t - r.clientCancelledAt >= L.cancelGraceMs) return 'The task was stopped because Stop was pressed in the chat.';
     if (r.clientDroppedAt && t - r.clientDroppedAt >= L.dropGraceMs) return 'The task was stopped because the chat was stopped.';
     if (t - r.lastPolledAt >= L.abandonMs) return 'The task was stopped because the chat stopped following it.';
     return null;
@@ -82,7 +93,7 @@ export function createTaskRunner({
       if (why) {
         log(`run ${run.id}: ${why}`);
         const r = store._raw(run.id);
-        recordOf(run).event('abandoned', { why, ms_since_last_status_check: r ? now() - r.lastPolledAt : null, status_check_cut_off: !!r?.clientDroppedAt, agent_running: !!getProc() });
+        recordOf(run).event('abandoned', { why, ms_since_last_status_check: r ? now() - r.lastPolledAt : null, status_check_cut_off: !!r?.clientDroppedAt, chat_cancelled: !!r?.clientCancelledAt, ms_since_chat_cancelled: r?.clientCancelledAt ? now() - r.clientCancelledAt : null, agent_running: !!getProc() });
         store.finish(run.id, { success: false, summary: why, error: 'abandoned by client', status: 'stopped' });
         const proc = getProc();
         if (proc) { try { proc.kill('SIGTERM'); } catch { /* already gone */ } }
@@ -114,6 +125,32 @@ export function createTaskRunner({
     }
   }
 
+  /**
+   * The runner on the phone is gone mid-task. Why, in words for the person, and
+   * how the run ends. Stopped on the phone is the person's own doing: the run
+   * is "stopped", not "failed".
+   */
+  function lossOf(st, run) {
+    const r = store._raw(run.id);
+    const at = r?.step ? ` at step ${r.step}` : '';
+    if (st?.lastSession?.endedOnDevice) return { status: 'stopped', summary: `Automation was stopped on the phone itself (both volume buttons were held), so the task ended${at}.`, error: 'stopped on the phone' };
+    if (st?.phoneNet === 'unreachable') return { status: 'failed', summary: 'The connection to your phone was lost during the task. It may have lost signal, been switched off, or run out of battery.', error: 'runner lost mid-run' };
+    return { status: 'failed', summary: 'Automation stopped unexpectedly on the phone, so the task ended.', error: 'runner lost mid-run' };
+  }
+
+  /** The agent reported that the phone stopped answering: ask the supervisor why, and end the run with that. */
+  async function endLost(run, device, rec) {
+    let st = await rec.span('why_lost', {}, () => supervisor.inspect(device)).catch(() => null);
+    // The supervisor's log of the session can trail the agent's failed request by a moment.
+    if (st && !st.runnerHealthy && !st.lastSession?.endedOnDevice && st.phoneNet !== 'unreachable') {
+      await sleep(L.lostRecheckMs);
+      st = (await rec.span('why_lost', { again: true }, () => supervisor.inspect(device)).catch(() => null)) || st;
+    }
+    const loss = lossOf(st, run);
+    log(`run ${run.id}: the agent lost the phone (${store._raw(run.id)?.deviceLost?.detail || 'no detail'}); ${loss.error}`);
+    store.finish(run.id, { success: false, summary: loss.summary, error: loss.error, status: loss.status });
+  }
+
   /** Phase 4: is the phone still in a state the agent can work with? */
   async function watch(run, device, proc, rec = NO_RECORD) {
     let down = 0; let locked = 0;
@@ -125,13 +162,9 @@ export function createTaskRunner({
       if (st && !st.runnerHealthy) {
         down += 1;
         if (down >= L.misses) {
-          const why = st.lastSession && st.lastSession.endedOnDevice
-            ? 'Automation was stopped on the phone itself, so the task ended.'
-            : st.phoneNet === 'unreachable'
-              ? 'The connection to your phone was lost during the task. It may have lost signal, been switched off, or run out of battery.'
-              : 'Automation stopped unexpectedly on the phone, so the task ended.';
+          const loss = lossOf(st, run);
           log(`run ${run.id}: runner gone mid-task (${st.phoneNet}, endedOnDevice=${!!st.lastSession?.endedOnDevice})`);
-          fail(run, why, 'runner lost mid-run');
+          store.finish(run.id, { success: false, summary: loss.summary, error: loss.error, status: loss.status });
           try { proc.kill('SIGTERM'); } catch { /* already gone */ }
           return;
         }
@@ -189,6 +222,7 @@ export function createTaskRunner({
       const ended = new Promise((resolve) => { proc.once('close', resolve); proc.once('error', resolve); });
       await Promise.race([ended, watch(run, device, proc, rec), client]);
       await Promise.race([ended, sleep(5000)]);             // let a killed agent actually exit
+      if (!terminal(run) && store._raw(run.id)?.deviceLost) await endLost(run, device, rec);
     } catch (e) {
       log(`run ${run.id}: task runner error: ${e?.message || e}`);
       rec.event('task_runner.error', { message: String(e?.message || e), stack: String(e?.stack || '').slice(0, 4000) });
