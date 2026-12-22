@@ -22,8 +22,11 @@ const LANDSCAPE_ROTATION = 270;
  *   elements: string[], signature: string, screen: { widthPoints: number, heightPoints: number }, hierarchy: string }>}
  */
 export async function observe(device) {
-  const screen = await device.info();
-  const [raw, hierarchy] = await Promise.all([device.screenshot(), device.hierarchy().catch(() => '')]);
+  // All three at once: the phone answers them side by side (a screenshot sent
+  // with the element tree takes no longer than the tree alone: 694 ms against
+  // 702 ms over 23 looks, run_mxydbp8103), so asking for the screen size first
+  // only added its 150 ms to every look.
+  const [screen, raw, hierarchy] = await Promise.all([device.info(), device.screenshot(), device.hierarchy().catch(() => '')]);
   let img = sharp(raw);
   const meta = await img.metadata();
   if (screen.widthPoints > screen.heightPoints && meta.height > meta.width) img = sharp(await img.rotate(LANDSCAPE_ROTATION).toBuffer());

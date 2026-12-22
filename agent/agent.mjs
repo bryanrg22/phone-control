@@ -145,10 +145,11 @@ for (const c of earlyDeviceCalls.splice(0)) recorder.deviceCall(c);
 // product behaved before the restructure; whether an agent should grant this
 // on its own is an open product decision.
 let notificationsHandled = false;
-async function autoAllowNotifications(step) {
-  if (notificationsHandled || step > 4 || /notif|permission|\ballow\b|\bdeny\b|don.?t\s*allow/i.test(cfg.task)) return;
+/** @param {string} hierarchy  the element tree the look just read. @returns {Promise<boolean>} whether a prompt was answered */
+async function autoAllowNotifications(step, hierarchy) {
+  if (notificationsHandled || step > 4 || /notif|permission|\ballow\b|\bdeny\b|don.?t\s*allow/i.test(cfg.task)) return false;
   let root;
-  try { root = JSON.parse(await device.hierarchy()); } catch { return; }
+  try { root = JSON.parse(hierarchy); } catch { return false; }
   let alert = false; let allow = null;
   (function walk(n) {
     if (!n) return;
@@ -156,11 +157,13 @@ async function autoAllowNotifications(step) {
     if (!allow && (n.label === 'Allow' || n.title === 'Allow') && n.frame) allow = n;
     for (const c of n.children || []) walk(c);
   })(root?.axElement || root);
-  if (!alert || !allow) return;
+  if (!alert || !allow) return false;
   await device.tap(Math.round(allow.frame.X + allow.frame.Width / 2), Math.round(allow.frame.Y + allow.frame.Height / 2)).catch(() => {});
   notificationsHandled = true;
   log('[setup] a notifications permission prompt was answered Allow');
   recorder.note('A notifications permission prompt was answered Allow by the agent, without a model step.');
+  await new Promise((r) => { setTimeout(r, 350); });   // the alert's dismissal, before the screen is read again
+  return true;
 }
 
 // A stop from the server arrives as SIGTERM: keep the record.

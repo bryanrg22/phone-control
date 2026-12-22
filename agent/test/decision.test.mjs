@@ -258,8 +258,8 @@ console.log('the request path of each provider:');
 }
 
 // ── the loop, in process, against the fake phone and a scripted decider ──
-async function loopRun({ script, screen, maxSteps = 10, abortAfter = 8, traceDir = null, task = TASK }) {
-  const runner = await startFakeRunner({ screen });
+async function loopRun({ script, screen, maxSteps = 10, abortAfter = 8, traceDir = null, task = TASK, delays = {}, autoAllowNotifications = async () => false }) {
+  const runner = await startFakeRunner({ screen, delays });
   const device = createDevice({ host: '127.0.0.1', port: runner.port, knownApps: ['com.apple.mobiletimer'] });
   const state = { keyboardUp: false, screen: () => SCREEN };
   const logs = [];
@@ -279,10 +279,35 @@ async function loopRun({ script, screen, maxSteps = 10, abortAfter = 8, traceDir
     },
   };
   const recorder = createRecorder({ dir: traceDir, manifest: { task: 't', provider: 'test', model: 'test-decider' } });
-  const outcome = await runDecisionLoop({ task, maxSteps, decider, device, runTool, apps: ['Clock'], protocol, recorder, progress: createProgressMonitor({ abortAfter }), state, autoAllowNotifications: async () => {} });
+  const outcome = await runDecisionLoop({ task, maxSteps, decider, device, runTool, apps: ['Clock'], protocol, recorder, progress: createProgressMonitor({ abortAfter }), state, autoAllowNotifications });
   recorder.finish(outcome);
   await runner.close();
   return { outcome, runner, asked, logs };
+}
+
+console.log('what a look costs:');
+{
+  // Every read takes 300 ms here. Sent one after another a look would take 1.2 s; together, 0.3 s.
+  const { outcome, runner } = await loopRun({ script: ['open_clock', 'done'], screen: (s) => (s.app === 'com.apple.mobiletimer' ? tree(el('Add', { x: 300, y: 80 })) : tree(el('Clock', { x: 40, y: 300 }))), delays: { '/deviceInfo': 300, '/screenshot': 300, '/viewHierarchy': 300, '/keyboard': 300 } });
+  check('the run completes', outcome.status === 'completed', JSON.stringify(outcome));
+  const at = (p) => runner.callsTo(p).map((c) => c.at);
+  const [trees, shots, infos, kbs] = [at('/viewHierarchy'), at('/screenshot'), at('/deviceInfo'), at('/keyboard')];
+  check('two looks: one tree read, one screenshot, one size and one keyboard question each', trees.length === 2 && shots.length === 2 && infos.length === 2 && kbs.length === 2, `${trees.length} trees, ${shots.length} shots, ${infos.length} sizes, ${kbs.length} keyboard`);
+  const spread = trees.map((t, i) => Math.max(t, shots[i], infos[i], kbs[i]) - Math.min(t, shots[i], infos[i], kbs[i]));
+  check('the four reads of a look are sent within 100 ms of each other, the keyboard question included', spread.every((ms) => ms < 100), `spread per look: ${spread.join(', ')} ms`);
+}
+{
+  // The prompt check is handed the tree the look read; when it answers a prompt, the screen is read again before anything is chosen.
+  const handed = []; let answered = false;
+  const { outcome, runner, asked } = await loopRun({
+    script: ['done'],
+    screen: () => (answered ? tree(el('Alarms')) : tree(el('“Clock” Would Like to Send You Notifications'), el('Allow', { x: 210, y: 400 }))),
+    autoAllowNotifications: async (step, hierarchy) => { handed.push({ step, hierarchy }); if (answered || !/Would Like to Send/.test(hierarchy)) return false; answered = true; return true; },
+  });
+  check('the run completes', outcome.status === 'completed', JSON.stringify(outcome));
+  check('the prompt check is given the look\'s own tree, as text', handed.length >= 1 && handed[0].step === 0 && typeof handed[0].hierarchy === 'string' && /Would Like to Send/.test(handed[0].hierarchy), JSON.stringify(handed).slice(0, 200));
+  check('after it answered, the screen was read again: two tree reads, two keyboard questions', runner.callsTo('/viewHierarchy').length === 2 && runner.callsTo('/keyboard').length === 2, `${runner.callsTo('/viewHierarchy').length} trees, ${runner.callsTo('/keyboard').length} keyboard`);
+  check('the decision was made on the screen after the prompt', /Alarms/.test(JSON.stringify(asked[0].state)) && !/Would Like to Send/.test(JSON.stringify(asked[0].state)), JSON.stringify(asked[0].state).slice(0, 300));
 }
 
 console.log('the loop:');

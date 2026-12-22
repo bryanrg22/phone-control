@@ -106,10 +106,15 @@ console.log('touching the phone:');
   };
   const moving = withStatic([false, false, false, true]);
   const r = await moving.run('scroll', {});
-  check('scroll polls the screen after the swipe until it is still', moving.order.join() === 'swipe,static?,static?,static?,static?' && r.text === 'Scrolled down' && r.settle, moving.order.join());
+  check('scroll polls the screen after the swipe until it is still', moving.order.join() === 'swipe,static?,static?,static?,static?' && r.text === 'Scrolled down', moving.order.join());
+  // It waited until the screen was seen still, so the loop's fixed 350 ms pause after an action would be waiting twice.
+  check('scroll asks for no further pause, and says the screen changed', r.settle === false && r.changesScreen === true, JSON.stringify(r));
   const sw = withStatic([false, true]);
-  await sw.run('swipe', { startX: 50, startY: 30, endX: 50, endY: 70 });
-  check('swipe waits too', sw.reads() === 2);
+  const swiped = await sw.run('swipe', { startX: 50, startY: 30, endX: 50, endY: 70 });
+  check('swipe waits too, and asks for no further pause either', sw.reads() === 2 && swiped.settle === false && swiped.changesScreen === true, JSON.stringify(swiped));
+  const tapRun = createToolRunner({ device: { tap: async () => {} }, apps: {}, screen: () => ({ widthPoints: 402, heightPoints: 874 }), protocol: {}, state: { keyboardUp: false } });
+  const tapped = await tapRun('tap', { x: 50, y: 50 });
+  check('a tap still asks for the pause: nothing has watched its animation finish', tapped.settle === true && !tapped.error, JSON.stringify(tapped));
   const broken = withStatic([new Error('runner /isScreenStatic failed (404)')]);
   const b = await broken.run('scroll', {});
   check('a runner without the route: the scroll still succeeds, after one try', !b.error && broken.reads() === 1);

@@ -18,9 +18,9 @@ function check(name, cond, detail = '') {
 }
 const types = (events) => events.map((e) => e.type).filter((t) => t !== 'thinking' && t !== 'step');
 
-async function scenario(name, { script, screen, ...opts }, assert) {
+async function scenario(name, { script, screen, delays, ...opts }, assert) {
   console.log(name);
-  const runner = await startFakeRunner({ screen });
+  const runner = await startFakeRunner({ screen: typeof screen === 'function' && screen.length === 2 ? (s) => screen(s, () => runner) : screen, delays });
   const model = await startFakeModel(typeof script === 'function' ? script(runner) : script);
   try {
     const r = await runAgent({ runner, model, ...opts });
@@ -38,6 +38,48 @@ await scenario('a task that finishes', {
   check('the server sees step numbers out of the budget', events.some((e) => e.type === 'step' && e.step === 1 && e.total === 10));
   check('the app is launched by its bundle ID', runner.callsTo('/launchApp').some((c) => c.body.bundleId === 'com.apple.mobiletimer'));
   check('a tap at 50%/50% lands at the centre of the screen, in points', runner.callsTo('/touch').some((c) => c.body.x === 201 && c.body.y === 437), JSON.stringify(runner.callsTo('/touch').map((c) => c.body)));
+});
+
+// ─── what a look costs ───────────────────────────────────────────────────────
+// Each request to the phone is 0.15-0.8 s on a real one. A look is three reads,
+// sent together; nothing is read twice.
+
+await scenario('a look is three reads sent together, and the tree is read once per look', {
+  script: [toolUse('tap', { x: 50, y: 50 }), toolUse('tap', { x: 40, y: 40 }), toolUse('taskComplete', { summary: 'done' })],
+  delays: { '/deviceInfo': 300, '/screenshot': 300, '/viewHierarchy': 300 },
+}, ({ code, runner }) => {
+  check('exits 0', code === 0, `exit ${code}`);
+  const trees = runner.callsTo('/viewHierarchy'); const shots = runner.callsTo('/screenshot'); const infos = runner.callsTo('/deviceInfo');
+  check('three looks: the element tree was read three times, not once more for a prompt check', trees.length === 3 && shots.length === 3, `${trees.length} tree reads, ${shots.length} screenshots`);
+  // The first /deviceInfo is the agent's start-up request; after it, one per look.
+  check('the screen size is asked once per look', infos.length === 4, `${infos.length}`);
+  const spread = shots.map((s, i) => Math.max(s.at, trees[i].at, infos[i + 1].at) - Math.min(s.at, trees[i].at, infos[i + 1].at));
+  check('the three reads of each look are sent within 100 ms of each other (each takes 300 ms here)', spread.every((ms) => ms < 100), `spread per look: ${spread.join(', ')} ms`);
+});
+
+await scenario('a notifications prompt on the first screen is answered Allow from the tree the look read, and the model sees the screen after it', {
+  screen: (state, runner) => (runner().callsTo('/touch').length
+    ? tree(el('Alarms'))
+    : tree(el('“Clock” Would Like to Send You Notifications', { x: 60, y: 300, w: 280, h: 60 }), el('Don’t Allow', { x: 60, y: 400, w: 130, h: 44 }), el('Allow', { x: 210, y: 400, w: 130, h: 44 }))),
+  script: [toolUse('taskComplete', { summary: 'done' })],
+}, ({ code, runner, model, stdout }) => {
+  check('exits 0', code === 0, `exit ${code}`);
+  const taps = runner.callsTo('/touch').map((c) => [c.body.x, c.body.y]);
+  check('Allow was tapped at its centre, once, without a model step', JSON.stringify(taps) === JSON.stringify([[275, 422]]), JSON.stringify(taps));
+  check('the agent\'s log says so', /a notifications permission prompt was answered Allow/.test(stdout));
+  const shown = JSON.stringify(model.requests[0].body.messages);
+  check('the model was shown the screen after the prompt, not the prompt', /Alarms/.test(shown) && !/Would Like to Send/.test(shown), shown.slice(0, 300));
+  check('the prompt cost one extra look and nothing more: two tree reads in all', runner.callsTo('/viewHierarchy').length === 2, `${runner.callsTo('/viewHierarchy').length}`);
+});
+
+await scenario('a task ABOUT notifications is left its prompt: nothing is tapped for it', {
+  task: 'Open Clock and do not allow notifications',
+  screen: () => tree(el('“Clock” Would Like to Send You Notifications', { x: 60, y: 300, w: 280, h: 60 }), el('Don’t Allow', { x: 60, y: 400, w: 130, h: 44 }), el('Allow', { x: 210, y: 400, w: 130, h: 44 })),
+  script: [toolUse('taskComplete', { summary: 'done' })],
+}, ({ runner, model }) => {
+  check('no tap was sent', runner.callsTo('/touch').length === 0, JSON.stringify(runner.callsTo('/touch')));
+  check('the model was shown the prompt', /Would Like to Send/.test(JSON.stringify(model.requests[0].body.messages)));
+  check('one look, one tree read', runner.callsTo('/viewHierarchy').length === 1, `${runner.callsTo('/viewHierarchy').length}`);
 });
 
 await scenario('a task the agent gives up on', {

@@ -92,7 +92,7 @@ const round3 = (x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x);
  * @param {object} o.recorder       record.mjs
  * @param {object} o.progress       stuck.mjs createProgressMonitor()
  * @param {object} o.state          { keyboardUp, screen } shared with the tools
- * @param {(step: number) => Promise<void>} o.autoAllowNotifications
+ * @param {(step: number, hierarchy: string) => Promise<boolean>} o.autoAllowNotifications  true when it answered a prompt (the screen has changed)
  * @param {string} [o.instructions]
  * @param {{ model: object, context: object, toolDefs: object[], threshold?: number, sticky?: boolean }|null} [o.llm]
  *        hybrid mode: the LLM (createModel()), its conversation (createContext()), its tools, the escalation
@@ -125,12 +125,18 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
   let seen = null;   // the latest screen: { elements (structured), lines (capped), signature, currentApp, keyboardUp, image, mime }
 
   async function look(step) {
-    await autoAllowNotifications(step);
-    const obs = await observe(device);
+    // The keyboard question goes out with the look, not after it: 0.2 s a look.
+    const keyboardAsked = device.keyboardVisible().catch(() => state.keyboardUp);
+    let obs = await observe(device).catch(async (e) => { await keyboardAsked; throw e; });
+    let keyboardUp = await keyboardAsked;
+    // The notifications prompt is looked for in the tree this look already read;
+    // only when it was there and was answered is the screen read again.
+    if (await autoAllowNotifications(step, obs.hierarchy)) {
+      [obs, keyboardUp] = await Promise.all([observe(device), device.keyboardVisible().catch(() => state.keyboardUp)]);
+    }
     screen = obs.screen;
     recorder.observation({ step, image: obs.image, elements: obs.elements, app: appOnScreen(obs.hierarchy) });
     const check = step === 0 ? { nudge: null, stop: null } : progress.observe(obs.signature);
-    const keyboardUp = await device.keyboardVisible().catch(() => state.keyboardUp);
     state.keyboardUp = keyboardUp;
     seen = { elements: listElements(obs.hierarchy, screen.widthPoints, screen.heightPoints), lines: obs.elements, signature: obs.signature, currentApp: appOnScreen(obs.hierarchy), keyboardUp, image: obs.image, mime: obs.mime };
     return check.stop;
