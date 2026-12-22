@@ -1,8 +1,11 @@
 // device.test.mjs — what the runner client sends, against a local stand-in.
 // e2e/tools-on-simulator.mjs checks the same things against the real runner.
 
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startFakeRunner } from './rig/fake-runner.mjs';
-import { createDevice, parseSimctlApps, lostReason, installedApps, mergePhoneApps, cleanAppName, keyboardCandidates, KNOWN_APPS, MAX_PHONE_APPS } from '../device.mjs';
+import { createDevice, HELD_MESSAGE, HOLD_MAX_MS, parseSimctlApps, lostReason, installedApps, mergePhoneApps, cleanAppName, keyboardCandidates, KNOWN_APPS, MAX_PHONE_APPS } from '../device.mjs';
 import { errorTypeOf } from '../record.mjs';
 
 let pass = 0, fail = 0;
@@ -79,6 +82,56 @@ check('display name → bundle ID', apps.Clock === 'com.iosworld.benchmark.clock
       check('one lost request and then an answer: not gone (a blip is not a dead phone)', (await d4.gone()) === null, 'gone() said the runner was gone although it answered');
       r5.drop();
     } else check('one lost request and then an answer: not gone (a blip is not a dead phone)', true, 'port could not be reused; skipped');
+  }
+  {
+    // Held: the server placed the hold file because nobody is listening in the chat.
+    const dir = mkdtempSync(join(tmpdir(), 'hold-test-'));
+    const holdFile = join(dir, 'agent-hold');
+    const rh = await startFakeRunner();
+    const seenH = []; const said = [];
+    const dh = createDevice({ host: '127.0.0.1', port: rh.port, onCall: (c) => seenH.push(c.path), holdFile, onHold: (what, ms) => said.push([what, ms]) });
+    await dh.tap(1, 1);
+    check('no hold file: an action goes straight to the phone and waiting at the top of a step returns at once', seenH.join() === '/touch' && (await dh.waitWhileHeld()) === 0 && said.length === 0);
+    writeFileSync(holdFile, '');
+    await dh.screenshot(); await dh.hierarchy(); await dh.info();
+    check('held: looking at the phone is still allowed', seenH.length === 4, seenH.join());
+    for (const [name, go] of [['tap', () => dh.tap(1, 1)], ['swipe', () => dh.swipe(1, 1, 2, 2)], ['type', () => dh.type('x')], ['eraseText', () => dh.eraseText(1)],
+      ['pressKey', () => dh.pressKey('enter')], ['pressButton', () => dh.pressButton('home')], ['launchApp', () => dh.launchApp('com.apple.Preferences')], ['drag', () => dh.drag(1, 1, 2, 2)]]) {
+      const before = seenH.length;
+      let settled = null;
+      const p = go().then(() => { settled = 'sent'; }, (e) => { settled = e.code === 'HELD' ? e.message : `wrong code ${e.code}`; });
+      await new Promise((r) => { setTimeout(r, 250); });
+      const waited = settled === null && seenH.length === before;
+      rmSync(holdFile, { force: true });
+      await p;
+      check(`held: ${name} waits, and when the hold ends it is NOT sent (the screen may have changed)`, waited && settled === HELD_MESSAGE && seenH.length === before, `${waited} ${settled} ${seenH.length - before}`);
+      writeFileSync(holdFile, '');
+    }
+    const t0 = Date.now();
+    const top = dh.waitWhileHeld();
+    setTimeout(() => rmSync(holdFile, { force: true }), 300);
+    const waitedMs = await top;
+    check('held at the top of a step: waits for the hold to end and says how long', waitedMs >= 250 && Date.now() - t0 < 2000, `${waitedMs}`);
+    check('the hold is announced once when it begins and once when it ends', said.filter((x) => x[0] === 'held').length === said.filter((x) => x[0] === 'released').length && said.length >= 2);
+    await dh.tap(1, 1);
+    check('after the hold: actions reach the phone again', seenH[seenH.length - 1] === '/touch');
+    check('a hold that never happened asks the phone nothing extra', (await dh.gone()) === null);
+    {
+      // The server is gone (restarted) while the agent is held: nothing will ever remove the file.
+      writeFileSync(holdFile, '');
+      const told = [];
+      const orphan = createDevice({ host: '127.0.0.1', port: rh.port, holdFile, holdMaxMs: 300, onHold: (what) => told.push(what) });
+      const before = rh.calls.length; const t1 = Date.now();
+      const err = await Promise.race([orphan.tap(1, 1).then(() => null, (e) => e), new Promise((r) => { setTimeout(() => r({ code: 'STILL WAITING after 3 s' }), 3000); })]);
+      check('held far longer than the server would allow: the agent is told to end, and the action is not sent', err?.code === 'HOLD_ABANDONED' && told.join() === 'held,abandoned' && Date.now() - t1 >= 300 && rh.calls.length === before, `${err?.code} ${told.join()}`);
+      rmSync(holdFile, { force: true });
+      check('the limit is far beyond the 30 s the server waits before it ends an unfollowed task', HOLD_MAX_MS >= 5 * 60 * 1000);
+    }
+    const noFile = createDevice({ host: '127.0.0.1', port: rh.port });
+    await noFile.tap(1, 1);
+    check('an agent run by hand (no hold file named) is never held', (await noFile.waitWhileHeld()) === 0);
+    rh.drop?.();
+    rmSync(dir, { recursive: true, force: true });
   }
   {
     // The phone's own app list, handed over by the server.

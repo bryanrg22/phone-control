@@ -233,6 +233,13 @@ export function readRun(dir, { verify = true, now = Date.now() } = {}) {
   const checkTimes = statusChecks.map((e) => e.end ?? e.t).sort((a, b) => a - b);
   let longestQuiet = null;
   for (let i = 1; i < checkTimes.length; i++) longestQuiet = Math.max(longestQuiet ?? 0, statusChecks[i].t - checkTimes[i - 1]);
+  // Time the agent was asked to keep the phone still (nobody was following the task). A hold the task ended in has no release: it lasted to the end.
+  const holdEvents = entries.filter((e) => e.type === 'event' && (e.name === 'held' || e.name === 'released')).sort((a, b) => a.t - b.t);
+  let holds = 0; let heldMs = 0; let heldSince = null;
+  for (const e of holdEvents) {
+    if (e.name === 'held') { holds += 1; heldSince = e.t; } else if (heldSince !== null) { heldMs += e.r.attributes?.held_ms ?? (e.t - heldSince); heldSince = null; }
+  }
+  if (heldSince !== null) heldMs += Math.max(0, (ms(head?.closed_at) ?? lastAt) - heldSince);
   const tok = (k) => chats.reduce((s, e) => s + (e.r.attributes?.[k] || 0), 0);
   const cost = chats.reduce((s, e) => s + (e.r.eval?.cost_usd || 0), 0);
   const totals = {
@@ -245,6 +252,7 @@ export function readRun(dir, { verify = true, now = Date.now() } = {}) {
     screens: entries.filter((e) => e.source === 'agent' && e.name === 'observation').length,
     input_tokens: tok('gen_ai.usage.input_tokens'), output_tokens: tok('gen_ai.usage.output_tokens'), cost_usd: cost || null,
     status_checks: statusChecks.length, longest_quiet_ms: longestQuiet,
+    holds, held_ms: holds ? heldMs : null,
     stored_files: refs.length, stored_files_verified: verify ? verified : null,
   };
 
@@ -306,6 +314,8 @@ function describe(e, payloads) {
   if (e.name === 'run.status') return [`status  ${a.from} → ${a.to}`, short(a.summary ?? a.question ?? '', n)];
   if (e.name === 'bring_up.reading') return [`server  phone is "${a.state}"`, short(a.message, n)];
   if (e.name === 'abandoned') return [a.chat_cancelled ? 'STOPPED from the chat' : 'STOPPED nobody listening', `${a.why} (${a.chat_cancelled ? `${fmtMs(a.ms_since_chat_cancelled ?? 0)} after the chat's notice; ` : ''}${Math.round((a.ms_since_last_status_check ?? 0) / 1000)} s since the last status check)`];
+  if (e.name === 'held') return ['HELD    the phone is kept still', `${a.why}${a.agent_running ? '' : ' (the agent had not started yet)'}`];
+  if (e.name === 'released') return ['RELEASED the agent carries on', `a status check arrived after ${fmtMs(a.held_ms ?? 0)}`];
   if (e.name === 'chat.cancelled') return ['chat    STOP: the chat cancelled a call', `request ${a.request_id ?? '?'}${a.reason ? ` "${short(a.reason, 60)}"` : ''}; ${a.call_in_flight ? `${a.call_in_flight} was waiting` : 'no call was waiting'}; task ${a.run_status} at step ${a.step ?? 0}`];
   if (e.name === 'prepare_screen' && e.type === 'span') {
     const p = a.result || {};
@@ -357,7 +367,7 @@ export function renderRun(report, { all = false, payloads = false } = {}) {
   L.push('');
   L.push(`  took ${fmtMs(t.wall_ms)}: ${fmtMs(t.bring_up_ms) || '—'} starting automation, ${fmtMs(t.agent_ms) || '—'} agent`);
   L.push(`  ${t.model_calls} model requests (${fmtMs(t.model_ms)}, ${t.model_failed} failed) · ${t.tool_calls} tool calls (${fmtMs(t.tool_ms)}, ${t.tool_failed} failed) · ${t.phone_requests} requests to the phone (${fmtMs(t.phone_ms)}, ${t.phone_failed} failed) · ${t.screens} screens`);
-  L.push(`  ${t.input_tokens} tokens in / ${t.output_tokens} out${t.cost_usd ? ` · $${t.cost_usd.toFixed(4)}` : ''} · ${t.status_checks} status checks from the chat${t.longest_quiet_ms !== null ? ` (longest quiet ${fmtMs(t.longest_quiet_ms)})` : ''}`);
+  L.push(`  ${t.input_tokens} tokens in / ${t.output_tokens} out${t.cost_usd ? ` · $${t.cost_usd.toFixed(4)}` : ''} · ${t.status_checks} status checks from the chat${t.longest_quiet_ms !== null ? ` (longest quiet ${fmtMs(t.longest_quiet_ms)})` : ''}${t.holds ? ` · phone kept still ${t.holds === 1 ? 'once' : `${t.holds} times`}, ${fmtMs(t.held_ms)} in all` : ''}`);
   L.push('');
   L.push('TIMELINE   (time UTC · seconds since asked · how long)');
   let hidden = 0;

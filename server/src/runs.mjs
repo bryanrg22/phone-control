@@ -76,6 +76,17 @@ export function createRunStore({ now = Date.now, newId = null, keep = 20, onChan
   let counter = 0;
   const mkId = newId || (() => `run_${(now()).toString(36)}${(++counter).toString(36).padStart(2, '0')}`);
 
+  // Hold: the agent is asked to keep the phone still while nobody is listening
+  // in the chat. holdSink is how the request reaches the agent (set when the
+  // agent starts); without one the state is kept and applied when it does.
+  const setHeld = (r, on) => {
+    if (r.held === on) return false;
+    r.held = on;
+    if (on) r.heldAt = now(); else r.releasedAt = now();
+    try { r.holdSink?.(on); } catch { /* the agent's folder is gone: it has ended */ }
+    return true;
+  };
+
   const stamp = (run) => {
     run.updatedAt = new Date(now()).toISOString();
     run.rev = (run.rev || 0) + 1;      // bumped on every change: what a waiting status check watches
@@ -171,6 +182,10 @@ export function createRunStore({ now = Date.now, newId = null, keep = 20, onChan
         // sees it). Cleared by the next status check.
         clientCancelledAt: null,
         checksInFlight: 0,         // status checks waiting on this run right now
+        lastCheckEndedAt: null,    // when the newest status check stopped waiting
+        held: false,               // the agent has been asked to keep the phone still
+        heldAt: null,
+        releasedAt: null,
         // The agent reported that the phone stopped answering. The task runner
         // finds out why (stopped on the phone, or out of reach) and ends the run.
         deviceLost: null,
@@ -215,11 +230,15 @@ export function createRunStore({ now = Date.now, newId = null, keep = 20, onChan
       r.lastPolledAt = now();
       r.clientDroppedAt = null;
       r.clientCancelledAt = null;
+      setHeld(r, false);          // someone is listening again: the agent carries on at once
     },
 
     /** A status check began / ended its wait on this run. While one waits, the chat is listening. */
     checkBegan(runId) { const r = runs.get(runId); if (r) r.checksInFlight += 1; },
-    checkEnded(runId) { const r = runs.get(runId); if (r && r.checksInFlight > 0) r.checksInFlight -= 1; },
+    checkEnded(runId) { const r = runs.get(runId); if (r) { if (r.checksInFlight > 0) r.checksInFlight -= 1; r.lastCheckEndedAt = now(); } },
+
+    /** Ask the agent to keep the phone still (or to carry on). Returns whether anything changed. */
+    hold(runId, on) { const r = runs.get(runId); return r && !isTerminal(r.status) ? setHeld(r, !!on) : false; },
 
     /** The chat sent notifications/cancelled while this run was going: Stop was
      *  pressed. Not acted on here; the task runner ends the run unless another

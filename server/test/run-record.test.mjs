@@ -601,6 +601,86 @@ await ok('Stop is pressed in the chat mid-task: the agent is ended within the gr
   t.cleanup();
 });
 
+await ok('the chat goes quiet mid-task: the phone is kept still, nothing is lost, and the task finishes when the chat comes back', async () => {
+  let tapsAtHold = -1; let tapsAfterQuiet = -1; let heldFor = 0; let asksAtHold = -1; let asksAfterQuiet = -1; let phoneAtHold = -1; let phoneAfterQuiet = -1;
+  const taps = [...Array.from({ length: 12 }, () => toolUse('tap', { x: 50, y: 50 })), toolUse('taskComplete', { summary: 'Twelve taps.' })];
+  let look = 0;   // a screen that changes at every look, so the agent is not ended for making no progress
+  const t = await wholeTask({
+    ...CLOCK, screen: () => tree(el(`Clock ${look++}`)), script: taps, maxSteps: 30, limits: { holdAfterMs: 300, clientCheckMs: 50, abandonMs: 600000, dropGraceMs: 600000, cancelGraceMs: 600000 },
+    chat: async ({ mcp, runId, runner, model, sleep, store }) => {
+      const status = (id) => mcp.handle({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_run_status', arguments: { run_id: runId } } }, CALLER);
+      for (let i = 1; i <= 400 && !(store._raw(runId)?.step >= 2); i++) await status(i);   // followed, until the agent is at work
+      // The chat does something else. Nothing tells the server so; it only stops hearing from it.
+      for (let i = 0; i < 200 && !store._raw(runId)?.held; i++) await sleep(20);
+      assert.equal(store._raw(runId)?.held, true, 'the agent was never asked to hold');
+      await sleep(400);                                     // the step under way may finish looking, and a request already on its way may land
+      tapsAtHold = runner.callsTo('/touch').length; asksAtHold = model.requests.length; phoneAtHold = runner.calls.length;
+      const heldAt = Date.now();
+      await sleep(900);
+      tapsAfterQuiet = runner.callsTo('/touch').length; asksAfterQuiet = model.requests.length; phoneAfterQuiet = runner.calls.length;
+      assert.equal(store._raw(runId)?.status, 'running', 'a quiet chat ended the task');
+      heldFor = Date.now() - heldAt;
+      for (let i = 500; i < 2500; i++) {                    // the chat comes back and follows the task to its end
+        const res = await status(i);
+        if (/"status":"(completed|failed|stopped)"/.test(JSON.stringify(res))) break;
+      }
+    },
+  });
+  assert.ok(tapsAtHold >= 1, 'the agent had not acted before the hold');
+  assert.equal(tapsAfterQuiet, tapsAtHold, `the phone was tapped ${tapsAfterQuiet - tapsAtHold} time(s) while nobody was listening (${heldFor} ms)`);
+  // Held at the top of a step, the agent waits there: it neither asks the model nor looks at the phone, so what it does next is chosen on the screen as it is when the chat is back.
+  assert.equal(asksAfterQuiet, asksAtHold, `the model was asked ${asksAfterQuiet - asksAtHold} time(s) while nobody was listening`);
+  assert.equal(phoneAfterQuiet, phoneAtHold, `the phone was asked ${phoneAfterQuiet - phoneAtHold} time(s) while nobody was listening`);
+  assert.equal(t.view.status, 'completed', t.view.summary);
+  assert.match(t.view.summary, /Twelve taps/);
+  assert.ok(t.runner.callsTo('/touch').length > tapsAtHold, 'the agent did not carry on after the hold');
+  const server = linesOf(join(t.dir, 'server.jsonl'));
+  const held = server.find((r) => r.name === 'held'); const released = server.find((r) => r.name === 'released');
+  assert.match(held?.attributes.why || '', /has not checked on the task/);
+  assert.equal(held.attributes.agent_running, true);
+  assert.ok(released?.attributes.held_ms >= 900, String(released?.attributes.held_ms));
+  assert.equal(server.some((r) => r.name === 'abandoned'), false);
+  const agentLog = readFileSync(join(t.dir, 'agent.log'), 'utf8');
+  assert.match(agentLog, /\[hold\] nobody is following the task in the chat: keeping the phone still/);
+  assert.match(agentLog, /\[hold\] released after \d+\.\d s/);
+  const report = readRun(t.dir);
+  const shown = renderRun(report).join('\n');
+  assert.match(shown, /HELD\s+the phone is kept still\s+the chat has not checked on the task/);
+  assert.match(shown, /RELEASED the agent carries on\s+a status check arrived after/);
+  assert.match(shown, /status checks from the chat \(longest quiet [\d.]+ (ms|s)\) · phone kept still once, [\d.]+ (ms|s) in all/);
+  assert.ok(report.totals.holds === 1 && report.totals.held_ms >= 900 && report.totals.held_ms < 5000, JSON.stringify([report.totals.holds, report.totals.held_ms]));
+  assert.equal(readRun(good.dir).totals.holds, 0);
+  assert.doesNotMatch(renderRun(readRun(good.dir)).join('\n'), /kept still/);
+  assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
+  t.cleanup();
+});
+
+await ok('held, and the server never lets it go (it was restarted): the agent ends by itself, with the phone as it is', async () => {
+  let look = 0; let code = null; let phoneAtHold = -1; let phoneAtEnd = -1;
+  const taps = Array.from({ length: 30 }, () => toolUse('tap', { x: 50, y: 50 }));
+  let t;
+  {
+    t = await wholeTask({
+      agentEnv: { AGENT_HOLD_MAX_MS: '500' },
+      ...CLOCK, screen: () => tree(el(`Clock ${look++}`)), script: taps, maxSteps: 30, limits: { holdAfterMs: 300, clientCheckMs: 50, abandonMs: 600000, dropGraceMs: 600000, cancelGraceMs: 600000 },
+      chat: async ({ mcp, runId, runner, agent, sleep, store }) => {
+        const status = (id) => mcp.handle({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_run_status', arguments: { run_id: runId } } }, CALLER);
+        for (let i = 1; i <= 400 && !(store._raw(runId)?.step >= 2); i++) await status(i);
+        agent().once('close', (c) => { code = c; phoneAtEnd = runner.calls.length; });
+        for (let i = 0; i < 200 && !store._raw(runId)?.held; i++) await sleep(20);
+        await sleep(400);
+        phoneAtHold = runner.calls.length;
+        for (let i = 0; i < 300 && code === null; i++) await sleep(20);   // the chat never comes back
+      },
+    });
+  }
+  assert.equal(code, 1, 'the agent did not end as "stopped"');
+  assert.equal(phoneAtEnd, phoneAtHold, 'the agent touched the phone on its way out');
+  assert.match(readFileSync(join(t.dir, 'agent.log'), 'utf8'), /\[hold\] nobody came back in \d+ min: ending/);
+  assert.notEqual(t.view.status, 'completed');
+  t.cleanup();
+});
+
 await ok('automation is ended on the phone mid-task: the agent asks the model nothing more, and the task ends "stopped on the phone"', async () => {
   let ctx = null;
   const GONE = { runnerHealthy: false, phoneNet: 'wifi', lastSession: { endedOnDevice: true } };

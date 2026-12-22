@@ -50,6 +50,16 @@ export const TASK_LIMITS = {
   // a chat that cancels one call and at once makes another: a healthy chat's
   // next status check follows the last within about 3 s (1.2-2.5 s measured).
   cancelGraceMs: 3 * 1000,
+  // Long before the task is ENDED for silence, the phone is kept STILL. The
+  // agent is asked to hold when no status check has been waiting for this long,
+  // and at once when Stop was pressed in the chat; the next check that arrives
+  // lets it carry on. A hold costs a healthy task nothing: the silence between
+  // two checks is 1.1-1.4 s in the Claude app, 0.9 s at the median and 1.9 s at
+  // most over 254 measured with Claude Opus 5.6 through the API, and 2.2-3.8 s
+  // in a desktop session (all 2026-12-21/22). And it is safe where ending is
+  // not: a chat that did something else for 21 s between two checks
+  // (run_mxy7itu104) would only have found the phone waiting for it.
+  holdAfterMs: 5 * 1000,
   clientCheckMs: 1000,
   lostRecheckMs: 1500,
 };
@@ -85,11 +95,33 @@ export function createTaskRunner({
     return null;
   }
 
-  /** Runs for the whole task: ends it the moment nobody is listening. */
+  /** Should the phone be kept still right now? The reason, or null. */
+  function quiet(run) {
+    const r = store._raw(run.id);
+    if (!r || r.status === 'awaiting_answer' || r.checksInFlight) return null;
+    if (r.clientCancelledAt) return 'Stop was pressed in the chat';
+    const since = now() - Math.max(r.lastPolledAt || 0, r.lastCheckEndedAt || 0);
+    return since >= L.holdAfterMs ? `the chat has not checked on the task for ${Math.round(since / 1000)} s` : null;
+  }
+
+  /** Runs for the whole task: keeps the phone still while nobody is listening, and ends the task when nobody comes back. */
   async function watchClient(run, getProc) {
+    let holding = false;
     while (!terminal(run)) {
       await sleep(L.clientCheckMs);
       if (terminal(run)) return;
+      const raw = store._raw(run.id);
+      if (holding && raw && !raw.held) {            // a status check arrived and let the agent go (the store does that at once)
+        holding = false;
+        recordOf(run).event('released', { held_ms: raw.releasedAt - raw.heldAt });
+        log(`run ${run.id}: a status check arrived after ${((raw.releasedAt - raw.heldAt) / 1000).toFixed(1)} s: the agent carries on`);
+      }
+      const still = quiet(run);
+      if (still && !holding && store.hold?.(run.id, true)) {
+        holding = true;
+        recordOf(run).event('held', { why: still, agent_running: !!getProc() });
+        log(`run ${run.id}: keeping the phone still: ${still}`);
+      }
       const why = abandoned(run);
       if (why) {
         log(`run ${run.id}: ${why}`);

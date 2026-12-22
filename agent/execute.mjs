@@ -52,12 +52,12 @@ export async function executeToolCalls({ calls, step, runTool, context, recorder
     let thrown = null;
     try { r = await runTool(name, args); } catch (e) {
       thrown = e;
-      deviceFailed = true;
-      r = { error: true, text: `Error: ${e.message}` };
+      if (e?.code === 'HELD') r = { error: true, held: true, text: e.message, changesScreen: true };   // not the phone's failure; look again before acting
+      else { deviceFailed = true; r = { error: true, text: `Error: ${e.message}` }; }
     }
     log(`[tool] → ${String(r.text).split('\n')[0].slice(0, 200)}`);
     context.toolResult({ id: tc.id, name, text: r.text, isError: !!r.error });
-    recorder.toolCall({ step, id: tc.id, name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null), spanId });
+    recorder.toolCall({ step, id: tc.id, name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: r.held ? 'hold' : thrown ? 'device' : (r.error ? 'model' : null), spanId });
     done.push({ name, args });
     changes = changes || !!r.changesScreen;
     settle = settle || !!r.settle;

@@ -133,6 +133,20 @@ for (const [name, kb, hidden] of [
   check(`hideKeyboard when ${name}: says ${hidden ? 'hidden' : 'still up'}`, r.text.startsWith(hidden ? 'Keyboard hidden' : 'Keyboard is still up') && state.keyboardUp === !hidden, r.text);
 }
 {
+  // hideKeyboard forgives a Return that fails (no field has focus). A Return that was HELD is not that:
+  // the tool must stop there, and not go on to tap an empty spot while nobody is following the task.
+  const did = [];
+  const held = Object.assign(new Error('Not done: the task was paused'), { code: 'HELD' });
+  const device = { pressKey: async () => { did.push('pressKey'); throw held; }, keyboardVisible: async () => { did.push('keyboardVisible'); return true; }, emptySpotAboveKeyboard: async () => ({ x: 10, y: 10 }), tap: async () => { did.push('tap'); } };
+  const run = createToolRunner({ device, apps: {}, screen: () => ({ widthPoints: 402, heightPoints: 874 }), protocol: {}, state: { keyboardUp: true } });
+  const err = await run('hideKeyboard', {}).then(() => null, (e) => e);
+  check('hideKeyboard held at its first key press: it stops there and does nothing more', err?.code === 'HELD' && did.join() === 'pressKey', `${err?.code} ${did.join()}`);
+  const plain = { ...device, pressKey: async () => { did.push('pressKey'); throw new Error('no field focused'); } };
+  did.length = 0;
+  const r2 = await createToolRunner({ device: plain, apps: {}, screen: () => ({ widthPoints: 402, heightPoints: 874 }), protocol: {}, state: { keyboardUp: true } })('hideKeyboard', {});
+  check('a Return that fails for any other reason is still forgiven, and the tap is tried', !r2.error && did.includes('tap'), did.join());
+}
+{
   const { run, calls } = mock({ hierarchy: tree() });
   const r = await run('typeAndSubmit', { elementText: 'Message', text: 'hi' });
   check('typeAndSubmit with no such field types nothing and says so', r.error && !calls.some((c) => c[0] === 'type'));

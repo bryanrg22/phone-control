@@ -264,6 +264,8 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
   for (let step = 1; step <= maxSteps; step++) {
     emit('step', { step, total: maxSteps, elapsed: ((Date.now() - t0) / 1000).toFixed(1) });
     log(`\n--- Step ${step}/${maxSteps} ---`);
+    // Held (nobody is listening in the chat): wait here, so the next choice is made on the screen as it is when the hold ends.
+    await device.waitWhileHeld?.();
     const final = step === maxSteps;
 
     // Hybrid: the final step is the LLM's, as the LLM loop's final step is (it must conclude).
@@ -352,11 +354,11 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
       let thrown = null;
       try { r = await runTool(name, args); } catch (e) {
         thrown = e;
-        deviceFailed = true;
-        r = { error: true, text: `Error: ${e.message}` };
+        if (e?.code === 'HELD') r = { error: true, held: true, text: e.message, changesScreen: true };   // not the phone's failure; look again before choosing
+        else { deviceFailed = true; r = { error: true, text: `Error: ${e.message}` }; }
       }
       log(`[tool] → ${String(r.text).split('\n')[0].slice(0, 200)}`);
-      recorder.toolCall({ step, id: callId(k), name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null), spanId: toolSpan });
+      recorder.toolCall({ step, id: callId(k), name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: r.held ? 'hold' : thrown ? 'device' : (r.error ? 'model' : null), spanId: toolSpan });
       changes = changes || !!r.changesScreen;
       settle = settle || !!r.settle;
       lastResult = String(r.text ?? '').split('\n')[0].slice(0, 120);

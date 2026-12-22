@@ -35,6 +35,7 @@ export const CALLER = { uid: 'u1', email: 'owner@example.com', platform: 'claude
  * @param {(ctx) => void} [o.onAgent]      called with { proc, runner, model } when the agent has started
  * @param {object|null} [o.phoneApps]     what the phone lists as installed, { name: bundle id }; null: it cannot be read; left out: the server keeps no list
  * @param {boolean} [o.poll]               false: the chat never checks status (it walked away)
+ * @param {object} [o.agentEnv]            extra environment for the agent process
  * @param {(ctx) => Promise<void>} [o.chat] plays the chat in place of the status-checking loop: given { api, mcp, runId, store, runner, model, agent(), sleep }
  * @param {object} [o.limits]              task-runner limits
  * @param {object} [o.supervisor]          overrides for the scripted supervisor
@@ -42,7 +43,7 @@ export const CALLER = { uid: 'u1', email: 'owner@example.com', platform: 'claude
  * @param {number} [o.maxSteps]
  * @returns everything a test needs: { root, runId, dir, view, runner, model, statusOpts, cleanup }
  */
-export async function wholeTask({ script, screen = () => tree(el('Home')), root, task = 'Set an alarm for 6:45', onAgent = null, poll = true, chat = null, phoneApps = undefined, limits = {}, supervisor = {}, phone = null, maxSteps = 10, versionInfo = () => ({ release: '0.0.0-test', commit: 'abc123', server: 's', agent: 'a', device: 'd', stale: false }) }) {
+export async function wholeTask({ script, screen = () => tree(el('Home')), root, task = 'Set an alarm for 6:45', onAgent = null, poll = true, chat = null, agentEnv = {}, phoneApps = undefined, limits = {}, supervisor = {}, phone = null, maxSteps = 10, versionInfo = () => ({ release: '0.0.0-test', commit: 'abc123', server: 's', agent: 'a', device: 'd', stale: false }) }) {
   const made = root === undefined;
   if (made) root = join(mkdtempSync(join(tmpdir(), 'run-records-')), 'runs');
   const state = mkdtempSync(join(tmpdir(), 'whole-task-state-'));
@@ -73,6 +74,7 @@ export async function wholeTask({ script, screen = () => tree(el('Home')), root,
     PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: state, PHONE_CONTROL_STATE_DIR: state,
     // Key-shaped (not a key), so the records' scrubbing is exercised.
     ANTHROPIC_API_KEY: `sk-ant-api03-${'TESTKEY0'.repeat(8)}`, ANTHROPIC_BASE_URL: model.url,
+    ...agentEnv,
   };
   const startAgent = ({ run, record, apps = null }) => {
     const started = startAgentProcess({ run, store, repoRoot: REPO, driverHost: '127.0.0.1', driverPort: runner.port, provider: 'anthropic', model: 'claude-test-model', env, record, deferDeviceLost: true, phoneApps: apps, onLog: (line) => log(`agent | ${line}`) });

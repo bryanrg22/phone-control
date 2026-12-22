@@ -11,6 +11,7 @@
 // sent, and maps points for the current orientation.
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
@@ -32,8 +33,43 @@ export const lostReason = (code) => `automation on the phone stopped answering (
  * @param {string[]} [o.knownApps]  bundle IDs of the installed apps (see keyboardVisible)
  * @param {(call: object) => void} [o.onCall]  told of every request once it is over: { method, path, url, host, port, start, end, status, error }
  */
-export function createDevice({ host, port, knownApps = [], onCall = null }) {
+// What an action answers when it was not sent because the task was held. The error carries code 'HELD':
+// it is not a failure of the phone, and must not be counted as one.
+export const HELD_MESSAGE = 'Not done: the task was paused because nobody was following it in the chat, and the screen may have changed since. Look at the screen again before acting.';
+const HOLD_POLL_MS = 100;
+// The server ends a task nobody follows within 30 s. A hold far longer than that means the server itself is gone
+// (it was restarted, and its agents are not ended with it): the agent then ends, and does not wait for ever.
+export const HOLD_MAX_MS = 10 * 60 * 1000;
+export const HOLD_ABANDONED = 'the task was paused because nobody was following it, and nobody came back';
+
+export function createDevice({ host, port, knownApps = [], onCall = null, holdFile = null, onHold = null, holdMaxMs = HOLD_MAX_MS }) {
   const base = `http://${host}:${port}`;
+
+  // Hold: while nobody is listening in the chat (Stop was pressed there, or it
+  // went quiet) the server asks the agent to keep the phone still, by placing a
+  // file. Looking at the phone is still allowed; acting on it is not. Checking
+  // costs one stat() per action, so a task nobody holds is not slowed at all.
+  const isHeld = () => { if (!holdFile) return false; try { return existsSync(holdFile); } catch { return false; } };
+  async function waitWhileHeld() {
+    if (!isHeld()) return 0;
+    const start = Date.now();
+    try { onHold?.('held', 0); } catch { /* a log line must not break a hold */ }
+    while (isHeld()) {
+      if (Date.now() - start >= holdMaxMs) {
+        try { onHold?.('abandoned', Date.now() - start); } catch { /* as above */ }
+        throw Object.assign(new Error(HOLD_ABANDONED), { code: 'HOLD_ABANDONED' });
+      }
+      await new Promise((r) => { setTimeout(r, HOLD_POLL_MS); });
+    }
+    const ms = Date.now() - start;
+    try { onHold?.('released', ms); } catch { /* as above */ }
+    return ms;
+  }
+  /** An action on the phone. Held: it waits, and then is NOT sent, because the screen it was chosen for may be gone. */
+  async function act(path, body) {
+    if (isHeld()) { await waitWhileHeld(); throw Object.assign(new Error(HELD_MESSAGE), { code: 'HELD' }); }
+    return call('POST', path, body);
+  }
 
   let lastFailure = null;   // the error of the newest request, or null if it was answered
 
@@ -71,6 +107,8 @@ export function createDevice({ host, port, knownApps = [], onCall = null }) {
 
   const device = {
     address: `${host}:${port}`,
+    /** At the top of a step: wait here while the task is held. Returns how long it waited, in ms. */
+    waitWhileHeld,
     /**
      * After a request failed: is the runner itself gone? Asks once more, briefly,
      * and only if the newest request never got through. Returns the network
@@ -94,19 +132,19 @@ export function createDevice({ host, port, knownApps = [], onCall = null }) {
     /** The foreground app's element tree, as the runner's JSON text. */
     async hierarchy() { return (await call('POST', '/viewHierarchy', { appIds: APP_IDS, excludeKeyboardElements: false })).text(); },
     async keyboardVisible() { return (await (await call('POST', '/keyboard', { appIds: foregroundCandidates() })).json().catch(() => ({}))).isKeyboardVisible === true; },
-    async launchApp(bundleId) { await call('POST', '/launchApp', { bundleId }); lastLaunched = bundleId; },
-    async tap(x, y, duration = 0.1) { await call('POST', '/touch', { x, y, duration }); },
-    async type(text) { await call('POST', '/inputText', { text, appIds: APP_IDS }); },
-    async eraseText(chars) { await call('POST', '/eraseText', { charactersToErase: chars, appIds: APP_IDS }); },
+    async launchApp(bundleId) { await act('/launchApp', { bundleId }); lastLaunched = bundleId; },
+    async tap(x, y, duration = 0.1) { await act('/touch', { x, y, duration }); },
+    async type(text) { await act('/inputText', { text, appIds: APP_IDS }); },
+    async eraseText(chars) { await act('/eraseText', { charactersToErase: chars, appIds: APP_IDS }); },
     /** A keyboard key: enter, return, delete, tab, space, escape. */
-    async pressKey(key) { await call('POST', '/pressKey', { key }); },
+    async pressKey(key) { await act('/pressKey', { key }); },
     /** A hardware button: home, lock. */
-    async pressButton(button) { await call('POST', '/pressButton', { button }); },
+    async pressButton(button) { await act('/pressButton', { button }); },
     // swipeV2 applies the orientation mapping that /touch and /drag apply; v1 does not.
-    async swipe(sx, sy, ex, ey, duration = 0.3) { await call('POST', '/swipeV2', { startX: sx, startY: sy, endX: ex, endY: ey, duration }); },
+    async swipe(sx, sy, ex, ey, duration = 0.3) { await act('/swipeV2', { startX: sx, startY: sy, endX: ex, endY: ey, duration }); },
     /** Two screenshots taken back to back are identical: nothing moves (Maestro's isScreenStatic). */
     async screenStatic() { return (await (await call('GET', '/isScreenStatic')).json()).isScreenStatic === true; },
-    async drag(sx, sy, ex, ey, holdDuration = 0.5, dragDuration = 1.0) { await call('POST', '/drag', { startX: sx, startY: sy, endX: ex, endY: ey, holdDuration, dragDuration }); },
+    async drag(sx, sy, ex, ey, holdDuration = 0.5, dragDuration = 1.0) { await act('/drag', { startX: sx, startY: sy, endX: ex, endY: ey, holdDuration, dragDuration }); },
 
     /**
      * A point above the keyboard that no control covers, or null. Tapping
