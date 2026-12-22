@@ -413,6 +413,27 @@ function fixture({ ready = true, startRun = () => {} } = {}) {
   return { store, api, caller: { uid: ALICE, email: 'a@b.c' } };
 }
 
+await ok('a task asked for again after a failed start is accepted once the resolver says it may be retried, and refused before', async () => {
+  const failed = { ready: false, state: 'needs_attention', address: '100.64.0.11', udid: 'U', message: 'Your phone did not respond in time. Unlock it, enter your passcode if it asks to allow automation, then ask me again.' };
+  const world = (device) => {
+    const started = [];
+    const store = createRunStore({});
+    const api = createToolApi({ statusWaitMs: 0, store, devices: { status: async () => device }, startRun: (a) => started.push(a) });
+    return { api, started, caller: { uid: ALICE, email: 'a@b.c' } };
+  };
+  const early = world(failed);
+  const refused = await early.api.call('run_phone_task', { task: 'open Settings' }, early.caller);
+  assert.deepEqual([refused.ok, refused.error], [false, 'needs_attention']);
+  assert.equal(early.started.length, 0);
+  const later = world({ ...failed, retryable: true });
+  const accepted = await later.api.call('run_phone_task', { task: 'open Settings' }, later.caller);
+  assert.equal(accepted.ok, true);
+  assert.equal(later.started.length, 1);
+  // The status tool still reports the failure, so the chat tells the person and does not call it ready.
+  const st = await later.api.call('get_phone_status', {}, later.caller);
+  assert.deepEqual([st.ready, st.state], [false, 'needs_attention']);
+});
+
 await ok('every tool is annotated with a title and a read-only/destructive hint', () => {
   for (const t of TOOL_DEFINITIONS) {
     assert.ok(t.annotations?.title, `${t.name} has no annotation title`);

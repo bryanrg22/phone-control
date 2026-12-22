@@ -27,6 +27,9 @@ export async function probeRunner(address, port = DEFAULT_RUNNER_PORT, timeoutMs
   }
 }
 
+// How old a failed start must be before asking for a task starts automation again.
+export const RETRY_AFTER_SECONDS = 15;
+
 export function createDeviceResolver({
   loadRegistry,
   registryPath = undefined,
@@ -142,7 +145,16 @@ export function createDeviceResolver({
       if (d.startable && d.state !== 'needs_attention') {
         return { ready: false, running: false, state: 'needs_wake', ...where, message: `${d.message} This server is set not to start automation by itself.` };
       }
-      return { ready: false, running: false, state: d.state, ...where, message: d.message };
+      // A start that failed stays what the phone's status says for a few minutes,
+      // so the chat tells the person instead of trying again by itself. But the
+      // message ends "then ask me again", and asking again has to work: once the
+      // failure is a few seconds old (longer than a chat takes to retry by
+      // itself, shorter than a person takes to unlock a phone and ask), a new
+      // task may start. Until 2026-12-21 a new task was refused for as long as
+      // the failure was fresh, three minutes, unlocked or not.
+      const retryable = d.state === 'needs_attention' && d.startable === true && !!startArm
+        && Number(raw?.arm?.ageSec) >= RETRY_AFTER_SECONDS;
+      return { ready: false, running: false, state: d.state, ...where, message: d.message, ...(retryable ? { retryable: true } : {}) };
     }
     if (d.state === 'needs_attention') {
       const failure = raw?.arm?.startedAt || 'unknown';
