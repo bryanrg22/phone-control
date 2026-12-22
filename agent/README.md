@@ -12,6 +12,8 @@ observe ──► decide ──► act ──► observe ──► …          
   └─ observe.mjs: a screenshot (768 px wide) and the on-screen element list (elements.mjs)
 ```
 
+**What a look costs.** A look is three reads of the phone sent at the same moment: the screen size, the screenshot and the element tree (the decision loop adds a fourth, whether the keyboard is up). The phone answers them side by side, so a look takes as long as its slowest read, the tree (about 0.7 s on an iPhone 15 Pro); nothing is read twice. After an action the agent pauses 350 ms for iOS's animation before looking; a scroll or swipe has already waited until the screen was still, so it is not followed by that pause. A notifications prompt on one of the first five screens is found in the tree the look read, answered Allow, and the screen is read again.
+
 One **step** is one model request. The model may call several tools in one step; they run in order, and the run stops at the first that fails, at `taskComplete` or at `taskFailed` (the rest are reported as not run). After a step that changed the screen the agent observes again, so the next request carries a fresh screenshot.
 
 ## Files
