@@ -11,6 +11,7 @@
 //   done / failed  the model concluded: { summary } / { reason }
 
 import { formatElements, capElements, findElement, screenTexts, listElements } from './elements.mjs';
+import { appKey } from './device.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -114,15 +115,20 @@ export function createToolRunner({ device, apps, screen, protocol, state }) {
 
   const tools = {
     async openApp({ appName }) {
-      const bid = apps[appName];
+      // The exact name, else the same name written differently ("BestBuy", "best buy").
+      const names = Object.keys(apps);
+      const name = Object.hasOwn(apps, String(appName)) ? String(appName) : names.find((n) => appKey(n) === appKey(appName) && appKey(n));
       // No Home press or home-screen search: leaving the app the user is in
       // would break a task like "finish this game I have open".
-      if (!bid) {
-        const names = Object.keys(apps);
-        return { error: true, text: `App "${appName}" not found. Available: ${names.slice(0, 30).join(', ')}${names.length > 30 ? `, … (${names.length} in all)` : ''}. Use the exact name from the list, or reach the app another way.` };
+      if (!name) {
+        // With a phone's whole list the first thirty names say little: show the ones that share a word.
+        const words = String(appName || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+        const near = names.filter((n) => words.some((w) => n.toLowerCase().includes(w))).slice(0, 8);
+        const shown = near.length ? `Closest names: ${near.join(', ')}` : `Available: ${names.slice(0, 30).join(', ')}${names.length > 30 ? `, … (${names.length} in all)` : ''}`;
+        return { error: true, text: `App "${appName}" not found. ${shown}. Use the exact name from the list, or reach the app another way.` };
       }
-      await device.launchApp(bid);
-      return { text: `Opened ${appName}`, changesScreen: true };
+      await device.launchApp(apps[name]);
+      return { text: `Opened ${name}`, changesScreen: true };
     },
 
     async takeScreenshot() { return { text: 'Screenshot taken', changesScreen: true }; },

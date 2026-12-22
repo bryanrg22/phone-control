@@ -43,14 +43,14 @@ async function settled(promise, turns = 2000) {
  * A scripted world. `statuses` answers devices.status in order (the last one
  * repeats); `inspects` and `screens` answer the watchdog the same way.
  */
-function world({ statuses, inspects = [{ runnerHealthy: true }], screens = [{ locked: false }], suspendThrows = false, limits = {}, returnApp = null, meta = {}, banner = null } = {}) {
+function world({ statuses, inspects = [{ runnerHealthy: true }], screens = [{ locked: false }], suspendThrows = false, limits = {}, returnApp = null, meta = {}, banner = null, phoneApps = undefined } = {}) {
   let si = 0; let ii = 0; let ci = 0; let t = 0;
   // One clock for the run store and the runner, as in production. `listening`
   // stands for the chat checking status back-to-back; turn it off to model a
   // chat that has stopped following the task.
   const state = { listening: true };
   const store = createRunStore({ now: () => t });
-  const calls = { status: [], suspend: [], agent: [], kill: [], order: [], launch: [], cancelArm: 0 };
+  const calls = { status: [], suspend: [], agent: [], kill: [], order: [], launch: [], prepare: [], appLists: 0, appRefreshes: 0, cancelArm: 0 };
   const next = (list, n) => list[Math.min(n, list.length - 1)];
   let run = null;
   const proc = new EventEmitter();
@@ -64,7 +64,7 @@ function world({ statuses, inspects = [{ runnerHealthy: true }], screens = [{ lo
     supervisor: {
       inspect: async () => next(inspects, ii++),
       screenState: async () => next(screens, ci++),
-      prepareScreen: async () => { calls.order.push('prepareScreen'); return banner; },
+      prepareScreen: async (w, opts) => { calls.order.push('prepareScreen'); calls.prepare.push(opts); return banner; },
       launchApp: async (w, id) => { calls.order.push('launchApp'); calls.launch.push(id); return { launched: true, foreground: id }; },
       cancelArm: async () => { calls.cancelArm += 1; return false; },
       suspend: async (w) => { calls.order.push('suspend'); calls.suspend.push(w); if (suspendThrows) throw new Error('host said no'); return { suspended: true }; },
@@ -73,6 +73,11 @@ function world({ statuses, inspects = [{ runnerHealthy: true }], screens = [{ lo
     sleep: async (ms) => { t += ms; if (state.listening && run) store.polled(run.id); await tick(); },
     now: () => t,
     returnApp,
+    // phoneApps: a list ({ name: id }), null (the phone could not be read), or undefined (the server has no list keeper).
+    ...(phoneApps === undefined ? {} : { phoneApps: {
+      get: async (d) => { calls.order.push('listApps'); calls.appLists += 1; assert.equal(d.udid, WHERE.udid); return phoneApps ? { apps: phoneApps, from: 'phone', count: Object.keys(phoneApps).length, ageMs: 0 } : { apps: null, from: null, count: 0, ageMs: null, error: 'no live tunnel to the phone' }; },
+      refresh: async () => { calls.order.push('refreshApps'); calls.appRefreshes += 1; return true; },
+    } }),
     limits: { startTimeoutMs: 60000, startPollMs: 3000, watchEveryMs: 10000, misses: 2, abandonMs: 60000, dropGraceMs: 15000, clientCheckMs: 3000, ...limits },
   });
   run = store.create({ uid: UID, task: 'open Settings', meta: { model: LUNA.id, ...meta } });
@@ -627,6 +632,62 @@ await ok('before the agent starts, the top of the screen is cleared — after th
   assert.deepEqual(w.calls.order.slice(0, 2), ['prepareScreen', 'agent']);
   w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
   await done;
+});
+
+await ok('the chat app that asked for the task is named to the screen preparation, so it is left before the agent looks', async () => {
+  const w = world({ statuses: [READY], returnApp: 'com.anthropic.claude' });
+  const done = w.start();
+  while (w.calls.agent.length === 0) await tick();
+  assert.deepEqual(w.calls.prepare, [{ leaveApp: 'com.anthropic.claude' }]);
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
+  await done;
+  const none = world({ statuses: [READY] });
+  const d2 = none.start();
+  while (none.calls.agent.length === 0) await tick();
+  assert.deepEqual(none.calls.prepare, [{ leaveApp: null }], 'with no chat app configured there is nothing to leave');
+  none.store.finish(none.run.id, { success: true, summary: 'done' }); none.proc.emit('close', 0);
+  await d2;
+});
+
+await ok('the phone\'s own app list is handed to the agent: read after the screen is ready, read again once the task is over', async () => {
+  const LIST = { 'Best Buy': 'com.bestbuy.buyphone' };
+  const w = world({ statuses: [READY], phoneApps: LIST, returnApp: 'com.anthropic.claude' });
+  const done = w.start();
+  while (w.calls.agent.length === 0) await tick();
+  assert.deepEqual(w.calls.order.slice(0, 3), ['prepareScreen', 'listApps', 'agent']);
+  assert.deepEqual(w.calls.agent[0].apps, LIST);
+  assert.equal(w.calls.appRefreshes, 0, 'the list was read again while the agent was driving the phone');
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
+  await done;
+  await tick();
+  assert.deepEqual(w.calls.order.slice(-2), ['suspend', 'refreshApps'], 'the list must be read again only after automation is put down');
+});
+
+await ok('the app list cannot be read: the task runs all the same, and the agent is given none', async () => {
+  const w = world({ statuses: [READY], phoneApps: null });
+  const done = w.start();
+  while (w.calls.agent.length === 0) await tick();
+  assert.deepEqual([w.calls.appLists, w.calls.agent[0].apps], [1, null]);
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
+  await done;
+  assert.equal(w.view().status, 'completed');
+});
+
+await ok('a server that keeps no app list asks the phone nothing (PHONE_CONTROL_APP_LIST=0)', async () => {
+  const w = world({ statuses: [READY] });
+  const done = w.start();
+  while (w.calls.agent.length === 0) await tick();
+  assert.deepEqual([w.calls.appLists, w.calls.agent[0].apps, w.calls.order.slice(0, 2)], [0, null, ['prepareScreen', 'agent']]);
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); w.proc.emit('close', 0);
+  await done;
+  assert.equal(w.calls.appRefreshes, 0);
+});
+
+await ok('a phone whose automation never came up is not asked for its apps afterwards', async () => {
+  const w = world({ statuses: [{ ready: false, state: 'unreachable', message: 'I cannot reach your phone.' }], phoneApps: { A: 'com.a.b' } });
+  await w.start();
+  await tick();
+  assert.deepEqual([w.calls.appLists, w.calls.appRefreshes], [0, 0]);
 });
 
 await ok('a locked phone is never swiped at', async () => {

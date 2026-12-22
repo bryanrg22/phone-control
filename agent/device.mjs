@@ -177,16 +177,80 @@ export function parseSimctlApps(text) {
   return apps;
 }
 
+const BUNDLE_ID = /^[A-Za-z0-9.-]{3,200}$/;
+export const MAX_PHONE_APPS = 600;
+/** How a name is compared: "Best Buy", "BestBuy" and "best buy" are one app. */
+export const appKey = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
 /**
- * The apps the agent may open by name. A simulator is asked directly. A phone
- * gets KNOWN_APPS: asking it needs pymobiledevice3 pointed at the tunnel, which
- * is not wired up yet, so an app outside the list cannot be opened by name.
- * @returns {Promise<{ apps: Record<string,string>, source: string }>}
+ * An app's display name, made safe to put in a prompt: one line, no markup, no
+ * comma (the names are listed comma-separated), at most 60 characters. A name
+ * is whatever the app's developer wrote, so it is treated as data.
  */
-export async function installedApps({ simulatorUdid = null } = {}) {
+export function cleanAppName(name) {
+  // eslint-disable-next-line no-control-regex
+  return String(name ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>`]/g, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+}
+
+/**
+ * The phone's own list ({ display name: bundle id }, the apps the person
+ * installed) joined with the apps Apple ships, which are the same on every
+ * phone and are not in that list. The built-in names of third-party apps are
+ * dropped: with the phone's list in hand, an app not in it is not installed.
+ * Two apps whose names compare equal: Apple's, else the first by bundle id.
+ */
+export function mergePhoneApps(phoneApps, known = KNOWN_APPS) {
+  const apps = {};
+  const keys = new Set();
+  const ids = new Set();
+  const add = (name, id) => { apps[name] = id; keys.add(appKey(name)); ids.add(id); };
+  for (const [name, id] of Object.entries(known)) if (id.startsWith('com.apple.')) add(name, id);
+  const listed = Object.entries(phoneApps || {})
+    .filter(([, id]) => typeof id === 'string' && BUNDLE_ID.test(id))
+    .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  let taken = 0;
+  for (const [raw, id] of listed) {
+    const name = cleanAppName(raw);
+    if (!name || !appKey(name) || keys.has(appKey(name)) || ids.has(id)) continue;
+    if (taken >= MAX_PHONE_APPS) break;
+    add(name, id); taken += 1;
+  }
+  return { apps, fromPhone: taken };
+}
+
+/**
+ * The apps the agent may open by name. A simulator is asked directly. A real
+ * phone cannot be asked from here (it takes the tunnel, which the server
+ * holds): the server asks it and hands the list over (phoneApps). Without one
+ * the agent has only KNOWN_APPS, and an app outside it cannot be opened by name.
+ * @returns {Promise<{ apps: Record<string,string>, source: string, fromPhone: boolean }>}
+ */
+export async function installedApps({ simulatorUdid = null, phoneApps = null } = {}) {
   if (simulatorUdid) {
     const { stdout } = await execFileP('xcrun', ['simctl', 'listapps', simulatorUdid], { timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
-    return { apps: parseSimctlApps(stdout), source: 'simctl' };
+    return { apps: parseSimctlApps(stdout), source: 'simctl', fromPhone: false };
   }
-  return { apps: { ...KNOWN_APPS }, source: 'built-in list' };
+  if (phoneApps && typeof phoneApps === 'object' && !Array.isArray(phoneApps)) {
+    const { apps, fromPhone } = mergePhoneApps(phoneApps);
+    if (fromPhone > 0) return { apps, source: `the phone's own list: ${fromPhone} installed, plus Apple's`, fromPhone: true };
+  }
+  return { apps: { ...KNOWN_APPS }, source: 'built-in list', fromPhone: false };
+}
+
+/**
+ * Which apps to name when asking the runner about the keyboard. The runner
+ * checks them one at a time until it finds the one in front, so the whole of a
+ * phone's list (hundreds) would cost a check per app on every step: the apps
+ * the task names, then Apple's, never more than the 58 the built-in list had.
+ */
+export function keyboardCandidates(apps, task = '', max = 58) {
+  const text = ` ${String(task).toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+  const named = []; const apple = []; const rest = [];
+  for (const [name, id] of Object.entries(apps)) {
+    const words = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (words && text.includes(` ${words} `)) named.push(id);
+    else if (id.startsWith('com.apple.')) apple.push(id);
+    else rest.push(id);
+  }
+  return [...new Set([...named, ...apple, ...rest])].slice(0, max);
 }

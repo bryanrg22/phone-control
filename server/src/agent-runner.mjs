@@ -176,6 +176,7 @@ export function startAgentProcess({
   askUserTimeoutSec = 300, spawnFn = nodeSpawn, env = process.env, onLine = null, extraArgs = [],
   onLog = null, record = null,
   deferDeviceLost = false,            // leave "the phone stopped answering" for the caller to explain and end
+  phoneApps = null,                   // { name: bundle id } read from the phone; the agent's built-in names without it
 }) {
   const tmpDir = join(tmpdir(), `connector-run-${run.id}`);
   mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
@@ -210,7 +211,7 @@ export function startAgentProcess({
     cwd: repoRoot,
     // TMPDIR is the isolation seam (see header): each run answers questions
     // through a file in its own private directory.
-    env: { ...env, TMPDIR: tmpDir, ...(traceparent ? { TRACEPARENT: traceparent } : {}) },
+    env: { ...env, TMPDIR: tmpDir, ...(traceparent ? { TRACEPARENT: traceparent } : {}), ...(phoneApps ? { AGENT_PHONE_APPS: JSON.stringify(phoneApps) } : {}) },
   });
   if (span) record.event('agent.spawned', { pid: proc.pid ?? null }, { parent: span.id });
 

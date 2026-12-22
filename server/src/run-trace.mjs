@@ -307,6 +307,18 @@ function describe(e, payloads) {
   if (e.name === 'bring_up.reading') return [`server  phone is "${a.state}"`, short(a.message, n)];
   if (e.name === 'abandoned') return [a.chat_cancelled ? 'STOPPED from the chat' : 'STOPPED nobody listening', `${a.why} (${a.chat_cancelled ? `${fmtMs(a.ms_since_chat_cancelled ?? 0)} after the chat's notice; ` : ''}${Math.round((a.ms_since_last_status_check ?? 0) / 1000)} s since the last status check)`];
   if (e.name === 'chat.cancelled') return ['chat    STOP: the chat cancelled a call', `request ${a.request_id ?? '?'}${a.reason ? ` "${short(a.reason, 60)}"` : ''}; ${a.call_in_flight ? `${a.call_in_flight} was waiting` : 'no call was waiting'}; task ${a.run_status} at step ${a.step ?? 0}`];
+  if (e.name === 'prepare_screen' && e.type === 'span') {
+    const p = a.result || {};
+    const did = [];
+    if (p.bannerFound) did.push(`banner "${short(p.text ?? '', 40)}" ${p.cleared ? 'swiped away' : 'could NOT be cleared'}`);
+    if (p.leave) did.push(p.leave.inFront ? (p.leave.left ? `${p.leave.app} was in front: left it for the Home screen` : `${p.leave.app} was in front and could NOT be left`) : `${p.leave.app} was not in front: the screen was left as it was`);
+    return ['server  prepare_screen', did.join('; ') || short(e.r.error ?? '', n) || 'nothing to clear'];
+  }
+  if (e.name === 'list_apps' && e.type === 'span') {
+    const r = a.result || {};
+    const how = r.from === 'phone' ? 'read from the phone' : r.from === 'cache' ? `the list in hand, read ${fmtMs(r.age_ms ?? 0)} ago` : r.from === 'old cache' ? `the phone could not be read (${short(r.error ?? '', 60)}): an old list, read ${fmtMs(r.age_ms ?? 0)} ago` : null;
+    return ['server  list_apps', how ? `${r.count} installed apps, ${how}` : short(e.r.error ?? 'no list', n)];
+  }
   if (e.name === 'agent') return [`server  agent ${a.provider ?? ''} ${short(a.model ?? '', 60)}`, e.type === 'span' ? `exit ${a.exit_code}${a.signal ? ` (${a.signal})` : ''}` : ''];
   if (e.name.startsWith('agent.')) return [`server  agent reported ${e.name.slice(6)}`, short(omit(a, 'type'), n)];
   if (e.type === 'event') return [`server  ${e.name}`, short(a, n)];

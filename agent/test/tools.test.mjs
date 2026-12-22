@@ -50,6 +50,26 @@ console.log('touching the phone:');
   check('an unknown app is an error that lists the apps, and nothing is pressed', bad.error && bad.text.includes('Clock') && calls.length === 1);
 }
 {
+  // A phone's own list: hundreds of names, and a model that writes one its own way.
+  const many = Object.fromEntries(Array.from({ length: 200 }, (_, k) => [`Filler ${k}`, `com.filler.app${k}`]));
+  const apps = { ...many, 'Best Buy': 'com.bestbuy.buyphone', 'Best Western': 'com.bestwestern.app', 'Nike Run Club': 'com.nike.nrc' };
+  const calls = [];
+  const run = createToolRunner({ device: { launchApp: async (id) => { calls.push(id); } }, apps, screen: () => ({ width: 393, height: 852 }), protocol: { emit() {}, log() {}, ask: async () => null }, state: {} });
+  const exact = await run('openApp', { appName: 'Best Buy' });
+  const squashed = await run('openApp', { appName: 'BestBuy' });
+  const lower = await run('openApp', { appName: 'best buy' });
+  check('an app from the phone\'s list opens by its bundle id, however the name is written', calls.join() === 'com.bestbuy.buyphone,com.bestbuy.buyphone,com.bestbuy.buyphone' && exact.text === 'Opened Best Buy' && squashed.text === 'Opened Best Buy' && lower.text === 'Opened Best Buy', `${calls.join()} · ${squashed.text}`);
+  const near = await run('openApp', { appName: 'Best Buy Store' });
+  check('a name that is not in the list is refused with the closest names, not the first thirty of 203', near.error && /Closest names: .*Best Buy.*Best Western/.test(near.text) && !near.text.includes('Filler 0,') && calls.length === 3, near.text);
+  const none = await run('openApp', { appName: 'Zzz' });
+  check('with nothing close, the list is shown as before, with its size', none.error && /Available: Filler 0, .*\(203 in all\)/.test(none.text), none.text);
+  for (const odd of ['constructor', '__proto__', 'toString', '', '   ', '!!!', null]) {
+    const r = await run('openApp', { appName: odd });
+    if (!r.error) { check(`"${odd}" is not an app`, false, r.text); }
+  }
+  check('names that are not apps (constructor, __proto__, empty, punctuation) open nothing', calls.length === 3);
+}
+{
   const { run, calls } = mock();
   await run('tap', { x: 50, y: 25 });
   check('tap converts percent to points', calls[0][0] === 'tap' && calls[0][1] === 201 && calls[0][2] === 219, JSON.stringify(calls[0]));

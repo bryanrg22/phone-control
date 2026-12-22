@@ -502,6 +502,51 @@ await ok('the chat stops following: the record says so, with how long it had bee
   t.cleanup();
 });
 
+await ok('an app the built-in names do not have is opened by name once the phone\'s own list is handed over (Best Buy, run_mxxxdk5w02)', async () => {
+  const BESTBUY = {
+    task: 'Go to Best Buy and check on my order.',
+    screen: (s) => tree(el(s.app === 'com.bestbuy.buyphone' ? 'Orders' : 'Home')),
+    script: [toolUse('openApp', { appName: 'Best Buy' }), toolUse('taskComplete', { summary: 'Order found.' })],
+  };
+  // Before: the agent has 58 built-in names, Best Buy is not one, and openApp can only refuse.
+  const before = await wholeTask(BESTBUY);
+  assert.equal(before.runner.callsTo('/launchApp').length, 0);
+  assert.match(JSON.stringify(before.model.requests[1].body), /App \\"Best Buy\\" not found/);
+  assert.doesNotMatch(JSON.stringify(before.model.requests[0].body.system), /Best Buy/);
+  before.cleanup();
+
+  const t = await wholeTask({ ...BESTBUY, phoneApps: { 'Best Buy': 'com.bestbuy.buyphone', Spotify: 'com.spotify.client' } });
+  assert.equal(t.view.status, 'completed');
+  assert.deepEqual(t.runner.callsTo('/launchApp').map((c) => c.body.bundleId), ['com.bestbuy.buyphone']);
+  const system = JSON.stringify(t.model.requests[0].body.system);
+  assert.match(system, /<AVAILABLE_APPS>[^<]*Best Buy[^<]*<\/AVAILABLE_APPS>/);
+  assert.match(system, /<AVAILABLE_APPS>[^<]*Settings[^<]*<\/AVAILABLE_APPS>/, 'Apple\'s own apps were lost');
+  assert.doesNotMatch(system, /Instagram|Robinhood/, 'apps this phone does not have are still offered');
+  assert.match(JSON.stringify(t.model.requests[1].body), /Opened Best Buy/);
+  const server = linesOf(join(t.dir, 'server.jsonl'));
+  const listed = server.find((r) => r.record === 'span' && r.name === 'list_apps');
+  assert.deepEqual([listed.status, listed.attributes.result.from, listed.attributes.result.count], ['OK', 'phone', 2]);
+  const steps = server.filter((r) => r.record === 'span' && !r.name.startsWith('tools/call')).map((r) => r.name);
+  assert.deepEqual(steps.slice(0, 5), ['bring_up', 'screen_state', 'prepare_screen', 'list_apps', 'agent']);
+  assert.equal(server.find((r) => r.record === 'span' && r.name === 'prepare_screen').attributes.leave_app, 'com.anthropic.claude');
+  const manifest = JSON.parse(readFileSync(join(t.dir, 'agent', 'manifest.json'), 'utf8'));
+  assert.match(manifest.device.apps_source, /the phone's own list: 2 installed/);
+  const report = readRun(t.dir);
+  assert.match(renderRun(report).join('\n'), /list_apps\s+2 installed apps, read from the phone/);
+  assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
+  t.cleanup();
+});
+
+await ok('the phone\'s app list cannot be read: the task still runs on the built-in names, and the trace says so', async () => {
+  const t = await wholeTask({ ...CLOCK, phoneApps: null });
+  assert.equal(t.view.status, 'completed');
+  const report = readRun(t.dir);
+  assert.ok(report.problems.some((p) => /apps could not be read \(no live tunnel to the phone\): the agent has only its built-in names/.test(p)), report.problems.join('\n'));
+  assert.match(JSON.parse(readFileSync(join(t.dir, 'agent', 'manifest.json'), 'utf8')).device.apps_source, /built-in list/);
+  assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
+  t.cleanup();
+});
+
 await ok('Stop is pressed in the chat mid-task: the agent is ended within the grace, and the record shows the notice and what it did', async () => {
   let cancelledAt = 0; let agentGoneAt = 0; let phoneCallsAtStop = 0;
   const taps = Array.from({ length: 30 }, () => toolUse('tap', { x: 50, y: 50 }));
