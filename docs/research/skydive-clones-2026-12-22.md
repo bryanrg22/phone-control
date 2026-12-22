@@ -7,7 +7,7 @@ Skydive is OpenAI's live computer use: you speak, and the pointer moves within a
 ## The short answer
 
 - Freefall's speed figure is real but narrow: it is the time of the model's first line, plus almost nothing. Its test for that figure uses a stand-in model and a simulated app.
-- It drives a Mac. No clone drives an iPhone.
+- Freefall drives a Mac. One later project, `JuanQuenga/skydive-ios`, drives an iPhone, and it does so without XCTest; see "A clone that drives the iPhone" below. (This note first said no clone drives an iPhone. That was wrong.)
 - On the phone the model is not the only cost. A step the small decision model takes is about 2.6 s, nearly all of it the phone (the gesture, the look, the wait for stillness). A step the bigger model takes adds 2.1 to 2.4 s of model time on top.
 - So copying its design whole would not help much. What would help is listed at the end, with one idea that was tried and did nothing.
 
@@ -20,6 +20,26 @@ Skydive is OpenAI's live computer use: you speak, and the pointer moves within a
 | `colonelpanic8/freefall` | 340 | Linux, Windows, Android | A signed-in ChatGPT account with Skydive |
 
 Their own CI on their own pushes to the main branch: Freefall passed 10 of its last 13, Opensky 25 of 31 that finished.
+
+## A clone that drives the iPhone: `skydive-ios` (*source*, not run)
+
+`JuanQuenga/skydive-ios` (created 18 December, 189 stars, Apache-2.0) was read at commit `1045601`. It is an iPhone app that controls the phone it runs on, by voice.
+
+| | `skydive-ios` | Ours |
+|---|---|---|
+| Who decides | OpenAI's own Skydive service, reached with a ChatGPT sign-in at an unofficial address (`chatgpt.com/realtime/sd`). No API key works | Any model by API key; a decision model with an LLM for hard steps |
+| What the model sees | A WebRTC video track of screenshots: about 8 a second, 20 a second just after an action, 3 a second when nothing changes; identical frames are skipped | One screenshot and the element list per step, in a new request each time |
+| What comes back | Batches of commands (`computer.click`, `drag`, `scroll`, `text`, `press`) on a data channel. The app tells the service it is a Mac and maps the mouse to touches | One action per request |
+| How it touches | Apple's Device Hub services from Xcode 27 (`com.apple.coredevice.hid.indigo`, `hid.universalhidservice`), reached through a VPN inside the app that loops back to the same phone | The XCTest runner on the phone, reached from the server over the tunnel |
+| "Automation Running" banner | None, because no XCTest session is opened | Always, because the runner is an XCTest session |
+| Element list | None. It finds controls from the picture alone; its README warns a tap can hit the wrong target | Yes, about 0.6 s per look |
+| Needs | iOS 27, Xcode 27, a paid developer team (Network Extension), Developer Mode, a ChatGPT account with Skydive. Its VPN can drop Tailscale | Tailscale, the server, an API key |
+
+Its README says it tried XCTest's automation mode to read switch states and dropped it: a passcode prompt on some sessions, slow starts, and an automation indicator that sometimes stayed after Stop.
+
+**Checked on our phone (*ours*):** the iPhone 15 Pro on iOS 27.3 lists the same services over the tunnel our server already holds: `com.apple.coredevice.hid.indigo`, `hid.universalhidservice`, `screencaptureservice`, `displayservice`, `appservice` (167 services listed). Not checked: whether our pairing is accepted by them, or whether a touch sent that way lands. The public `idevice` library notes that the phone drops these touches unless a display stream is open.
+
+**Timed from a filmed demo, 3 frames a second, one take each:** Home 1.1 s after the speaker stops; Camera open 1.7 to 2.0 s; back to Home about 1.4 s; Voicemail from the Home Screen about 4 s. Ours takes 2.6 s for a decision-model step and 5.7 s for an LLM swipe, after about 15 s to start a task.
 
 ## Are Freefall's numbers real?
 
