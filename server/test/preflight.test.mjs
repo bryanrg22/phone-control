@@ -302,6 +302,42 @@ await ok('a bring-up keeps the supervisor\'s own narration in a log', () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+await ok('a bring-up started for a task writes into that task\'s own log, and the shared log says where', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bringup-'));
+  const own = join(dir, 'task', 'bringup.log');
+  mkdirSync(join(dir, 'task'));
+  let opts = null;
+  const sup = createSupervisorClient({ supervisorPath: '/x/sup.mjs', node: 'node', logDir: join(dir, 'logs'), spawnFn: (_n, _a, o) => { opts = o; return new EventEmitter(); } });
+  assert.deepEqual(sup.startArm({ address: '1.2.3.4', udid: 'U', logFile: own }), { started: true });
+  assert.equal(typeof opts.stdio[2], 'number', 'stderr was not pointed at a log');
+  assert.match(readFileSync(own, 'utf8'), /=== .* bring-up for 1\.2\.3\.4 ===/);
+  const shared = readFileSync(join(dir, 'logs', 'bringup.log'), 'utf8');
+  assert.match(shared, /bring-up for 1\.2\.3\.4/);
+  assert.ok(shared.includes(`(written to ${own})`), shared);
+  // Without a shared log folder the task's own log still gets it.
+  const alone = createSupervisorClient({ supervisorPath: '/x/sup.mjs', node: 'node', spawnFn: (_n, _a, o) => { opts = o; return new EventEmitter(); } });
+  alone.startArm({ address: '5.6.7.8', logFile: own });
+  assert.equal(typeof opts.stdio[2], 'number');
+  assert.match(readFileSync(own, 'utf8'), /bring-up for 5\.6\.7\.8/);
+  // A task folder that is gone costs the log, never the bring-up.
+  const lost = createSupervisorClient({ supervisorPath: '/x/sup.mjs', node: 'node', spawnFn: (_n, _a, o) => { opts = o; return new EventEmitter(); } });
+  assert.deepEqual(lost.startArm({ address: '9.9.9.9', logFile: join(dir, 'gone', 'bringup.log') }), { started: true });
+  assert.deepEqual(opts.stdio, 'ignore');
+  rmSync(dir, { recursive: true, force: true });
+});
+
+await ok('a status check that starts automation hands the task\'s log on; one that only looks never does', async () => {
+  const { r, calls } = resolver({ status: { ...base } });
+  await r.status('u1', { start: true, logFile: '/tmp/run_x/bringup.log' });
+  assert.deepEqual(calls.arm, [{ address: '100.64.0.12', udid: 'UDID-1', slot: 'u1', logFile: '/tmp/run_x/bringup.log' }]);
+  const plain = resolver({ status: { ...base } });
+  await plain.r.status('u1', { start: true });
+  assert.deepEqual(plain.calls.arm, [{ address: '100.64.0.12', udid: 'UDID-1', slot: 'u1' }], 'the arguments changed for a caller that passes no log');
+  const looking = resolver({ status: { ...base } });
+  await looking.r.status('u1', { logFile: '/tmp/x.log' });
+  assert.deepEqual(looking.calls.arm, []);
+});
+
 await ok('inspect returns null instead of throwing when the host cannot be read', async () => {
   const sup = createSupervisorClient({ supervisorPath: '/x/sup.mjs', execFn: async () => { throw new Error('boom'); } });
   assert.equal(await sup.inspect({ address: '1.2.3.4' }), null);

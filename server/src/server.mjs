@@ -49,6 +49,7 @@ import {
   revokeAllForUid, touchClient,
 } from './auth.mjs';
 import { createRunStore } from './runs.mjs';
+import { createRunRecords } from './run-record.mjs';
 import { createDeviceResolver } from './device-resolver.mjs';
 import { createToolApi } from './tool-api.mjs';
 import { createMcpHandler, servedTools } from './mcp.mjs';
@@ -536,6 +537,9 @@ export function consentPage({ client, q, error }) {
 
 // ─── wiring for a real deployment ────────────────────────────────────────────
 
+/** A setting that must be a positive number; anything else is the default. */
+const positive = (raw, dflt) => { const n = Number(raw); return Number.isFinite(n) && n > 0 ? n : dflt; };
+
 export function buildProductionApp(env = process.env) {
   const publicUrl = env.CONNECTOR_PUBLIC_URL;
   if (!publicUrl) throw new Error('CONNECTOR_PUBLIC_URL is required (e.g. https://agent.example.com)');
@@ -548,7 +552,18 @@ export function buildProductionApp(env = process.env) {
     try { appendFileSync(join(logDir, 'server.log'), line + '\n'); } catch { /* best effort */ }
   };
 
-  const store = createRunStore({});
+  // Every task leaves a record on this server (run-record.mjs): what was asked,
+  // every step the server took, the agent's whole log, every model request and
+  // every screen. PHONE_CONTROL_RUN_RECORDS=0 turns it off.
+  const records = createRunRecords({
+    root: env.PHONE_CONTROL_RUN_RECORDS === '0' ? null : (env.PHONE_CONTROL_RUNS_DIR || join(env.PHONE_CONTROL_STATE_DIR || join(REPO, 'var'), 'runs')),
+    log,
+    versionInfo: () => versionInfo(),
+    keepDays: positive(env.PHONE_CONTROL_RUN_KEEP_DAYS, 14),
+    maxBytes: positive(env.PHONE_CONTROL_RUN_MAX_MB, 2048) * 1024 * 1024,
+  });
+  log(records.on ? `run records: kept in ${records.root}` : 'run records: OFF (PHONE_CONTROL_RUN_RECORDS=0)');
+  const store = createRunStore({ onChange: records.sync });
   // The supervisor is how this server reads a phone's state and starts or
   // stops automation on it. Starting is on unless CONNECTOR_ALLOW_ARM=0, which
   // leaves a server that can report on a phone but never touch it.
@@ -570,8 +585,8 @@ export function buildProductionApp(env = process.env) {
     path: env.CONNECTOR_PREFS || join(dirname(storePath), 'prefs.json'),
     defaultModel: env.CONNECTOR_DEFAULT_MODEL,
   });
-  const launchAgent = ({ run, device, model }) => startAgentProcess({
-    run, store, repoRoot: agentRoot,
+  const launchAgent = ({ run, device, model, record }) => startAgentProcess({
+    run, store, repoRoot: agentRoot, record,
     driverHost: device.address,
     driverPort: Number(env.CONNECTOR_RUNNER_PORT || 22087),
     provider: model.provider,
@@ -586,7 +601,7 @@ export function buildProductionApp(env = process.env) {
   });
   // A task owns the whole cycle: start automation, run, put it down again.
   const taskRunner = createTaskRunner({
-    store, devices, supervisor, startAgent: launchAgent, log,
+    store, devices, supervisor, startAgent: launchAgent, log, records,
     // Where a finished task leaves the phone unless it was asked to stay put.
     returnApp: env.CONNECTOR_RETURN_APP || 'com.anthropic.claude',
     limits: {
@@ -607,11 +622,13 @@ export function buildProductionApp(env = process.env) {
     }).start();
   }
   api = createToolApi({
-    store, devices, log, versionInfo, prefs,
+    store, devices, log, versionInfo, prefs, records,
     hasProviderKey: (provider) => providerKeyPresent(provider, env),
     startRun: (ctx) => { taskRunner.start(ctx); },   // returns at once; the run record carries progress
   });
   const mcp = createMcpHandler({ api });
+  // Room is made when a task ends; this covers a server that restarts often and runs few.
+  try { records.prune(); } catch (e) { log(`run records: prune failed — ${e?.message || e}`); }
 
   return createConnectorApp({
     publicUrl, storePath, api, mcp, store, log, versionInfo,

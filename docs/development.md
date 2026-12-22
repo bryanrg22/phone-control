@@ -49,6 +49,12 @@ The release is `version` in `package.json`; bump it, and add a `CHANGELOG.md` en
 
 Each test file is a plain script: `node server/test/tools.test.mjs` runs one and prints every assertion.
 
+`server/test/rig/whole-task.mjs` sits between the first and the third: one task through the real run store, tool API, task runner, agent launcher and the real agent process, with the phone and the model API scripted. `server/test/run-record.test.mjs` uses it to check what a task leaves on disk, then damages a good record on purpose, one way at a time, and requires the reader to name each fault.
+
+## Finding out what a task did
+
+Do not reason from the journal alone. Every task writes a full record ([operations.md](operations.md), "What happened in a task"), and `phonectl trace <run id>` shows it as one timeline: the chat's calls, the server's steps with their durations, each model request with what it chose, each tool call with its result, each screen, and every failed request to the phone with its cause. A change that adds a step to a task adds it to the record (`rec.span(...)` in `server/src/task-runner.mjs`), so the next failure there is explainable too.
+
 ## The simulated phone
 
 `device/test/sim/phone.mjs` is a model of an iPhone as the server experiences it: which ports answer, when, and what happens to a tunnel or a session when the phone changes state. Every behaviour in it was first measured on a real phone; the file's header lists each one and what it was measured from. It covers:

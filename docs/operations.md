@@ -49,7 +49,9 @@ The last two need a real phone to pin down, so they do not yet have their own me
 ```bash
 systemctl status phone-control
 journalctl -u phone-control -f                      # what the server is doing
-ls /var/lib/phone-control/logs/                     # server.log, tunnel and session logs, task records
+ls /var/lib/phone-control/logs/                     # server.log, tunnel and session logs
+phonectl runs                                       # the tasks on record, newest first
+phonectl trace <run id>                             # everything that happened in one
 curl -s http://127.0.0.1:8788/healthz
 ```
 
@@ -70,6 +72,34 @@ node device/supervisor.mjs --suspend --address <address> --udid <UDID>
 ```
 
 Checking reachability: use `nc -vz <address> 49152` (open on Wi-Fi, refused on cellular) and `tailscale status`. Do not use `ping`; iOS does not answer it over a VPN, so it reports total loss on a healthy connection.
+
+## What happened in a task
+
+Every task leaves a folder in `/var/lib/phone-control/runs/<run id>/`, written as the task runs:
+
+| File | Contents |
+| --- | --- |
+| `run.json` | What was asked, in full; by whom; the model; the release, commit and fingerprints of the code that ran it; how it stands and how it ended |
+| `server.jsonl` | Every step the server took, in order, each with when it started and how long it took: each call from the chat (every status check included), starting automation with each reading of the phone, the screen check, the agent's start and exit, the watch readings, why a task was stopped, returning to the app, putting automation down |
+| `bringup.log` | The supervisor's own account of starting automation for this task |
+| `agent.log` | Every line the agent wrote, whole, with a timestamp |
+| `agent/` | The agent's record ([agent/README.md](../agent/README.md)): every model request and response, every tool call, every request to the phone, every screen |
+
+```bash
+phonectl runs                       # run id, when, status, steps, how long, model, task
+phonectl trace <run id>             # one timeline of the whole task, then what went wrong and what is missing
+phonectl trace <run id> --all       # every record: each request to the phone and each watch reading too
+phonectl trace <run id> --payloads  # arguments and answers at length
+phonectl trace <run id> --json      # the same, for a program
+```
+
+A trace ends with two lists and a verdict, and they answer different questions. **Problems** are what went wrong in the task: a request to the phone that failed and why, a tool error, a chat that stopped checking. **Gaps** are what is wrong with the record itself: a step that started and never ended (the server or the agent died there), a stored file that is missing or no longer matches its hash, a line that cannot be read, a count that does not add up. The verdict is about the record: `complete`, `incomplete`, `damaged`, or `running`. A failed task with a complete record is the normal case, and the useful one. The exit code is 0 for complete, 1 for incomplete or still running, 2 for no such run, 3 for damaged.
+
+Every step is written when it starts as well as when it ends, so a task that hangs or is killed shows where: the step is listed as "started, never ended".
+
+The screens are in `agent/blobs/sha256/`, and `agent/transcript.md` shows them in order with what the model said. To look at a task on your own machine, copy its folder: `scp -r <server>:/var/lib/phone-control/runs/<run id> .` and run `node server/bin/phonectl.mjs trace <run id> --dir .`
+
+Records are removed after 14 days, and the oldest go first when all of them pass 2 GB (`PHONE_CONTROL_RUN_KEEP_DAYS`, `PHONE_CONTROL_RUN_MAX_MB`). A task in progress is never removed. `PHONE_CONTROL_RUN_RECORDS=0` keeps none. A record holds what was on the phone's screen: see [SECURITY.md](../SECURITY.md).
 
 ## Updating
 
@@ -94,7 +124,8 @@ A restart does not end a warm tunnel. Do not restart while a task is running.
 | `/etc/phone-control/connector.json` | Assistant credentials, hashed |
 | `/etc/phone-control/prefs.json` | Your default model |
 | `/root/.pymobiledevice3/remote_<UDID>.plist` | The pairing record. A credential |
-| `/var/lib/phone-control/` | Logs, task records, what the agent was asked to remember |
+| `/var/lib/phone-control/` | Logs, what the agent was asked to remember |
+| `/var/lib/phone-control/runs/` | One folder per task: the full record of what happened (see above). Holds screenshots of the phone |
 
 Back up `/etc/phone-control/` and `/root/.pymobiledevice3/`.
 
@@ -111,6 +142,8 @@ Tasks in progress are held in memory, so do not restart the server during a task
 | `--once` reports the session was authorised and then nothing | The phone is locked or showing the passcode prompt |
 | go-ios exits immediately with "device not found" | `usbmuxd` is not running (`systemctl start usbmuxd`) |
 | The banner stays after a task | Run `--suspend`. Then check the log for `SUSPEND FAILED` |
+| A task failed or did something odd | `phonectl trace <run id>`: the timeline, then the problems it lists. A request to the phone that failed is shown with its cause (`ECONNREFUSED`, a timeout, the runner's status code) |
+| A trace says a step "started and never ended" | The server or the agent stopped during that step. `journalctl -u phone-control` around that time says whether the server restarted |
 | Everything stopped working about a week after setup | Free Apple developer account: the runner's signing expired. Rebuild and reinstall |
 
 ## Checking a real phone

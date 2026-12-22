@@ -339,7 +339,7 @@ await ok('buildAgentArgs targets the phone with a finite question timeout', () =
   assert.equal(pairs.get('--driver-port'), '22087');
   assert.equal(pairs.get('--max-steps'), '12');
   assert.equal(pairs.get('--run-id'), 'run_abc');
-  assert.equal(pairs.has('--trace-dir'), false, 'no record of a real phone unless the operator asks');
+  assert.equal(pairs.has('--trace-dir'), false, 'the agent writes a record only where it is told to: the task\'s folder, or AGENT_TRACE_DIR');
   assert.notEqual(pairs.get('--askuser-timeout'), '0', 'an unattended run could hang forever');
 });
 
