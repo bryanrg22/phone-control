@@ -238,14 +238,15 @@ export function createToolRunner({ device, apps, screen, protocol, state }) {
       const midX = Math.round(s.widthPoints / 2);
       await device.swipe(midX, Math.round(s.heightPoints * 0.7), midX, Math.round(s.heightPoints * 0.3));
       await untilStatic(device);
-      return { text: 'Scrolled down', changesScreen: true, settle: true };
+      // No further pause: the screen was just seen to be still (or, after 3 s, is not going to be).
+      return { text: 'Scrolled down', changesScreen: true, settle: false };
     },
 
     async swipe({ startX, startY, endX, endY }) {
       if (![startX, startY, endX, endY].every(pctOK)) return { error: true, text: `ERROR: Coordinates must be percentages 0-100, not pixels. You sent (${startX}, ${startY}) → (${endX}, ${endY}).` };
       await device.swipe(...pt(startX, startY), ...pt(endX, endY));
       await untilStatic(device);
-      return { text: 'Swiped', changesScreen: true, settle: true };
+      return { text: 'Swiped', changesScreen: true, settle: false };
     },
 
     async drag({ startX, startY, endX, endY, holdDuration = 0.5, dragDuration = 1.0 }) {

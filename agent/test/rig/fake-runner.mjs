@@ -23,8 +23,9 @@ export const tree = (...children) => ({ axElement: { ...el('', { x: 0, y: 0, w: 
  * @param {object} [opts]
  * @param {(state) => object} [opts.screen]   the element tree for the current state
  * @param {boolean} [opts.dead]               every route fails (a runner that died)
+ * @param {object} [opts.delays]              how long a route takes to answer, in ms: { '/deviceInfo': 150 }
  */
-export async function startFakeRunner({ screen = () => tree(el('Home')), dead = false, port = 0 } = {}) {
+export async function startFakeRunner({ screen = () => tree(el('Home')), dead = false, port = 0, delays = {} } = {}) {
   const calls = [];
   const state = { app: 'com.apple.springboard', typed: '', dead };
   const png = await sharp({ create: { width: 402, height: 874, channels: 3, background: { r: 30, g: 30, b: 30 } } }).png().toBuffer();
@@ -39,6 +40,7 @@ export async function startFakeRunner({ screen = () => tree(el('Home')), dead = 
       calls.push({ method: req.method, path, body: json, at: Date.now() });
       if (state.dead) { res.writeHead(503); res.end('runner gone'); return; }
       const send = (obj) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      const answer = () => {
       switch (path) {
         case '/deviceInfo': return send(SCREEN);
         case '/screenshot': res.writeHead(200, { 'content-type': 'image/png' }); return res.end(png);
@@ -49,6 +51,8 @@ export async function startFakeRunner({ screen = () => tree(el('Home')), dead = 
         case '/touch': case '/pressKey': case '/pressButton': case '/swipeV2': case '/drag': case '/eraseText': return send({});
         default: res.writeHead(404); return res.end(`no route ${path}`);
       }
+      };
+      if (delays[path]) setTimeout(answer, delays[path]); else answer();
     });
   });
   await new Promise((r) => server.listen(port, '127.0.0.1', r));

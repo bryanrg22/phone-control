@@ -38,8 +38,11 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
   state.screen = () => screen;
 
   async function look(step, lead) {
-    await autoAllowNotifications(step);
-    const obs = await observe(device);
+    let obs = await observe(device);
+    // The prompt is looked for in the tree this look already read (it used to
+    // cost a second read of the whole tree, 0.7 s, on each of the first five
+    // looks). Only when it was there and was answered is the screen read again.
+    if (await autoAllowNotifications(step, obs.hierarchy)) obs = await observe(device);
     screen = obs.screen;
     recorder.observation({ step, image: obs.image, elements: obs.elements, app: appOnScreen(obs.hierarchy) });
     // The first screen is not counted, as before the restructure: progress is
