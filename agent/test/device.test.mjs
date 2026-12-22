@@ -122,7 +122,7 @@ check('display name → bundle ID', apps.Clock === 'com.iosworld.benchmark.clock
       const told = [];
       const orphan = createDevice({ host: '127.0.0.1', port: rh.port, holdFile, holdMaxMs: 300, onHold: (what) => told.push(what) });
       const before = rh.calls.length; const t1 = Date.now();
-      const err = await orphan.tap(1, 1).then(() => null, (e) => e);
+      const err = await Promise.race([orphan.tap(1, 1).then(() => null, (e) => e), new Promise((r) => { setTimeout(() => r({ code: 'STILL WAITING after 3 s' }), 3000); })]);
       check('held far longer than the server would allow: the agent is told to end, and the action is not sent', err?.code === 'HOLD_ABANDONED' && told.join() === 'held,abandoned' && Date.now() - t1 >= 300 && rh.calls.length === before, `${err?.code} ${told.join()}`);
       rmSync(holdFile, { force: true });
       check('the limit is far beyond the 30 s the server waits before it ends an unfollowed task', HOLD_MAX_MS >= 5 * 60 * 1000);
