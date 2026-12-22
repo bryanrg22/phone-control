@@ -53,7 +53,7 @@ console.log('when a step is handed to the LLM:');
   check('back and forth: strict alternation', backAndForth(['A', 'B', 'A', 'B', 'A']) === true);
   check('back and forth: one change among five is progress, not this', backAndForth(['A', 'A', 'A', 'A', 'B']) === false && backAndForth(['A', 'B', 'B', 'B', 'B']) === false);
   check('back and forth: one state is the unchanged rule\'s, three states are progress', backAndForth(['A', 'A', 'A', 'A', 'A']) === false && backAndForth(['A', 'B', 'C', 'A', 'B']) === false);
-  check('back and forth: a screen with no signature never counts', backAndForth(['A', 'B', '', 'B', 'A']) === false);
+  check('back and forth: a screen with no signature never counts', backAndForth(['A', '', 'A', '', 'A']) === false && backAndForth(['A', 'B', '', 'B', 'A']) === false);
   check('back and forth: only the last five are looked at', backAndForth(['A', 'B', 'A', 'B', 'A', 'C', 'D', 'E', 'F', 'G']) === false && backAndForth(['C', 'D', 'A', 'B', 'A', 'B', 'A']) === true);
   check('back and forth is the LLM\'s, as "stuck", and says so', r({ oscillating: true })?.reason === 'stuck' && /back and forth between the same two states/.test(r({ oscillating: true }).detail));
   check('not back and forth: a confident choice stays with the decision model', r({ oscillating: false }) === null && r({}) === null);
@@ -238,7 +238,8 @@ console.log('the hybrid loop:');
     llm: [down(), down(), down(), down(), down(), down(), down(), down()],
     screen: () => tree(el(page(), { x: 40, y: 300 })),
   });
-  check('if the LLM goes on the same way, the task still ends as no progress', outcome.status === 'no_progress' && llmCalls.length >= 1, JSON.stringify(outcome));
+  check('if the LLM goes on the same way, the task still ends as no progress', outcome.status === 'no_progress', JSON.stringify(outcome));
+  check('and the LLM was handed one step for it, not every step after', llmCalls.length === 1, `llm=${llmCalls.length}`);
 }
 {
   const { outcome, llmCalls, asked } = await hybridRun({
