@@ -50,6 +50,19 @@ final class EventRecord: NSObject {
         return add(path)
     }
 
+    /// One finger: down at the first place at its time, at each later place at
+    /// that place's time, up at `liftAt`.
+    func addTouchPath(_ places: [(point: CGPoint, at: TimeInterval)], liftAt: TimeInterval) -> Self {
+        var path = PointerEventPath.pathForTouch(at: places[0].point, offset: places[0].at)
+        for place in places.dropFirst() {
+            path.offset = place.at
+            path.moveTo(point: place.point)
+        }
+        path.offset = liftAt
+        path.liftUp()
+        return add(path)
+    }
+
     func add(_ path: PointerEventPath) -> Self {
         let selector = NSSelectorFromString("addPointerEventPath:")
         let imp = eventRecord.method(for: selector)

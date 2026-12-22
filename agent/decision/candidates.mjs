@@ -165,7 +165,7 @@ export function candidateActions({ elements, task, apps = [], currentApp = null,
     out.push({ value: 'hide_keyboard', description: 'Hide the keyboard, to reach the part of the screen it covers', actions: one('hideKeyboard', {}) });
   }
   out.push({ value: 'scroll_down', description: 'Scroll down to reveal more of the screen', actions: one('scroll', {}) });
-  out.push({ value: 'scroll_up', description: 'Scroll up to reveal what is above', actions: one('swipe', { startX: 50, startY: 30, endX: 50, endY: 70 }) });
+  out.push({ value: 'scroll_up', description: 'Scroll up to reveal what is above', actions: one('scroll', { direction: 'up' }) });
   out.push({ value: 'home', description: 'Press the Home button (leave the current app)', actions: one('pressKey', { key: 'home' }) });
   const taskLower = String(task || '').toLowerCase();
   for (const app of apps) {

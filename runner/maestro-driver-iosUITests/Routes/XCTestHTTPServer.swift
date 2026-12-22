@@ -21,6 +21,7 @@ enum Route: String, CaseIterable {
     case launchApp
     case terminateApp
     case drag
+    case touchPath
     case hostInfo
 
     func toHTTPRoute() -> HTTPRoute {

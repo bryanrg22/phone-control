@@ -76,6 +76,8 @@
 		61A79B9729DF0B8A00C38882 /* SwipeRouteHandlerV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A79B9629DF0B8A00C38882 /* SwipeRouteHandlerV2.swift */; };
 		AA0001010000000000000002 /* DragRouteHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0001010000000000000001 /* DragRouteHandler.swift */; };
 		AA0001010000000000000004 /* DragRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0001010000000000000003 /* DragRequest.swift */; };
+		AA0002010000000000000002 /* TouchPathHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0002010000000000000001 /* TouchPathHandler.swift */; };
+		AA0002010000000000000004 /* TouchPathRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0002010000000000000003 /* TouchPathRequest.swift */; };
 		61C0AFE529C7AAB3005D1FC5 /* PressKeyRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C0AFE429C7AAB3005D1FC5 /* PressKeyRequest.swift */; };
 		61C0AFE729C7AB0C005D1FC5 /* PressKeyHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C0AFE629C7AB0C005D1FC5 /* PressKeyHandler.swift */; };
 		61C0AFE929C86378005D1FC5 /* PressButtonRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C0AFE829C86378005D1FC5 /* PressButtonRequest.swift */; };
@@ -277,6 +279,8 @@
 		61A79B9629DF0B8A00C38882 /* SwipeRouteHandlerV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwipeRouteHandlerV2.swift; sourceTree = "<group>"; };
 		AA0001010000000000000001 /* DragRouteHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DragRouteHandler.swift; sourceTree = "<group>"; };
 		AA0001010000000000000003 /* DragRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DragRequest.swift; sourceTree = "<group>"; };
+		AA0002010000000000000001 /* TouchPathHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchPathHandler.swift; sourceTree = "<group>"; };
+		AA0002010000000000000003 /* TouchPathRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchPathRequest.swift; sourceTree = "<group>"; };
 		61C0AFE429C7AAB3005D1FC5 /* PressKeyRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PressKeyRequest.swift; sourceTree = "<group>"; };
 		61C0AFE629C7AB0C005D1FC5 /* PressKeyHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PressKeyHandler.swift; sourceTree = "<group>"; };
 		61C0AFE829C86378005D1FC5 /* PressButtonRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PressButtonRequest.swift; sourceTree = "<group>"; };
@@ -548,6 +552,7 @@
 				9407362D2940CA1600A72E99 /* GetRunningAppRequest.swift */,
 				32762AF92966DC8300FB69BD /* SwipeRequest.swift */,
 				AA0001010000000000000003 /* DragRequest.swift */,
+				AA0002010000000000000003 /* TouchPathRequest.swift */,
 				32097964297092A800340282 /* InputTextRequest.swift */,
 				32ECCB252980449200A1A0A0 /* TouchRequest.swift */,
 				61C0AFE429C7AAB3005D1FC5 /* PressKeyRequest.swift */,
@@ -589,6 +594,7 @@
 				32762AF72965E2A200FB69BD /* SwipeRouteHandler.swift */,
 				61A79B9629DF0B8A00C38882 /* SwipeRouteHandlerV2.swift */,
 				AA0001010000000000000001 /* DragRouteHandler.swift */,
+				AA0002010000000000000001 /* TouchPathHandler.swift */,
 				320979622970925500340282 /* InputTextRouteHandler.swift */,
 				32ECCB27298044C200A1A0A0 /* TouchRouteHandler.swift */,
 				9494CBD02982F719009C987C /* ScreenshotHandler.swift */,
@@ -802,6 +808,8 @@
 				61A79B9729DF0B8A00C38882 /* SwipeRouteHandlerV2.swift in Sources */,
 				AA0001010000000000000002 /* DragRouteHandler.swift in Sources */,
 				AA0001010000000000000004 /* DragRequest.swift in Sources */,
+				AA0002010000000000000002 /* TouchPathHandler.swift in Sources */,
+				AA0002010000000000000004 /* TouchPathRequest.swift in Sources */,
 				52F0B1B52B3C27F700C6471A /* KeyboardHandlerResponse.swift in Sources */,
 				52047F782A7A638E00BF982D /* StatusHandler.swift in Sources */,
 				B0057F781A7A638E00BF982D /* HostInfoHandler.swift in Sources */,

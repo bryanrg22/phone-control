@@ -59,7 +59,7 @@ console.log('candidate actions on the real Add Alarm sheet (keyboard up):');
   check('a phrase starting with a digit is also offered into each picker wheel (iOS wheels take typed digits)', setHour && setHour.actions[0].args.x === hour.x && setHour.actions[1].args.text === '6:45 AM' && !c.some((x) => /^Set picker wheel .* typing "Gym"/.test(x.description)), c.filter((x) => x.value.startsWith('type_')).map((x) => x.description).join('\n'));
   check('typing values are phrase × target', values.filter((v) => v.startsWith('type_')).join() === 'type_0_0,type_1_0,type_1_1,type_1_2,type_1_3', values.filter((v) => v.startsWith('type_')).join());
   check('Return is offered while the keyboard is up', first(by('press_return')).tool === 'pressKey' && first(by('press_return')).args.key === 'enter');
-  check('scroll down, scroll up and home are always offered', first(by('scroll_down')).tool === 'scroll' && first(by('scroll_up')).tool === 'swipe' && first(by('home')).args.key === 'home');
+  check('scroll down, scroll up and home are always offered', first(by('scroll_down')).tool === 'scroll' && first(by('scroll_up')).tool === 'scroll' && first(by('scroll_up')).args.direction === 'up' && first(by('scroll_down')).args.direction === undefined && first(by('home')).args.key === 'home');
   check('Clock is not offered to open: it is the app on screen', !values.includes('open_clock'));
   check('done and blocked are last, mapped to taskComplete and taskFailed', values.at(-2) === 'done' && first(by('done')).tool === 'taskComplete' && first(by('done')).args.summary === DONE_SUMMARY && values.at(-1) === 'blocked' && first(by('blocked')).tool === 'taskFailed');
   check('the status bar is not a candidate', !c.some((x) => /battery|Cellular|10:30/.test(x.description)));
