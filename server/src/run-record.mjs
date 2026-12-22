@@ -79,6 +79,8 @@ export const NO_RECORD = Object.freeze({
  * @param {number} [o.pruneEveryMs]      making room when a task ends happens at most this often (it walks every record)
  * @param {(n: number) => Buffer} [o.random]
  */
+const REFUSED_MAX_BYTES = 2 * 1024 * 1024;
+
 export function createRunRecords({ root, now = Date.now, log = () => {}, versionInfo = null, keepDays = 14, maxBytes = 2 * 1024 ** 3, pruneEveryMs = 10 * 60 * 1000, random = randomBytes } = {}) {
   // Absolute, always: the agent is started in another folder and is told where
   // to write, so a relative path would put its half of the record somewhere else.
@@ -270,6 +272,30 @@ export function createRunRecords({ root, now = Date.now, log = () => {}, version
   }
 
   /**
+   * A task the server refused to start (too long, unknown model, phone not
+   * ready, one already running): there is no run to file it under, so it goes
+   * in refused.jsonl beside the runs, with what was asked in full and why it
+   * was refused. Kept to about 2 MB: the older half is dropped when it passes that.
+   */
+  function refused({ name, args = {}, caller = {}, start, end, result = null, error = null }) {
+    if (!root) return;
+    const file = join(root, 'refused.jsonl');
+    try {
+      mkdirSync(root, { recursive: true, mode: 0o700 });
+      if (existsSync(file) && statSync(file).size > REFUSED_MAX_BYTES) {
+        const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+        writeFileSync(file, `${lines.slice(Math.floor(lines.length / 2)).join('\n')}\n`, { mode: 0o600 });
+      }
+      appendFileSync(file, `${scrub(JSON.stringify({
+        time: iso(start), duration_ms: Math.max(0, (end ?? start) - start), tool: name,
+        caller: { uid: caller.uid ?? null, platform: caller.platform ?? null },
+        error: error ? 'error' : (result?.error ?? null), message: error ? String(error).slice(0, 2000) : (result?.message ?? null),
+        arguments: clipEach(args),
+      }))}\n`, { mode: 0o600 });
+    } catch (e) { log(`run records: could not note a refused ${name}: ${e.message}`); }
+  }
+
+  /**
    * Remove finished runs older than keepDays, then the oldest finished runs
    * until the folder is under maxBytes. Only folders this module made are
    * touched: a run-id name holding a run.json. A run still in progress is kept.
@@ -303,7 +329,7 @@ export function createRunRecords({ root, now = Date.now, log = () => {}, version
     return { removed, kept: found.length - removed.length, bytes: total };
   }
 
-  return { on: !!root, root: root || null, sync, of, toolCall, prune };
+  return { on: !!root, root: root || null, sync, of, toolCall, refused, prune };
 }
 
 function safe(fn) { try { return fn(); } catch { return null; } }

@@ -28,7 +28,18 @@ import { resolveModel, modelChoices, missingProviderKey, MODELS } from './models
 // Sonnet 5.5 asked; GPT-6 Luna picked the older GPT-6 Sol).
 const BARE_NAMES = 'A family name on its own ("Sol", "Sonnet", "Opus") means the newest model of that family: pass the name as the user said it, and do not ask which one. "Jev" and "Decisions" are hybrids: a fast decision model chooses most steps and GPT-6 Luna takes the hard ones.';
 
-export const MAX_TASK_CHARS = 500;
+// A task is a brief for an agent that sees nothing of the chat. It was capped
+// at 500 characters with "say the goal in one sentence": Claude Opus 5.6 writes
+// a complete brief of 600-800 for a request with a few details, had it refused,
+// and sent it again three seconds later squeezed under the limit (measured,
+// evals/connector brief-* cases, 2026-12-21: 9 of 9 first calls refused in the
+// appointment case). 4,000 holds any real brief; past it, something is being
+// pasted in whole.
+export const MAX_TASK_CHARS = 4000;
+// How much of a task is repeated back in a status answer: the chat wrote it and
+// checks status many times a task.
+export const TASK_ECHO_CHARS = 200;
+export const echoTask = (task) => { const t = String(task ?? ''); return t.length > TASK_ECHO_CHARS ? `${t.slice(0, TASK_ECHO_CHARS - 1).trimEnd()}…` : t; };
 export const DEFAULT_MAX_STEPS = 25;
 export const HARD_MAX_STEPS = 40;
 
@@ -61,12 +72,24 @@ export const TOOL_DEFINITIONS = [
       + 'This starts the task and returns immediately with a run_id; it does NOT wait for the task to finish. '
       + `After calling it you MUST follow up with get_run_status until the run reaches a final state. ${POLL_HINT}\n`
       + 'If the run comes back with a question, ask the user that question in the chat, in your own words, and send their reply with answer_question.\n'
-      + 'Only one task can run at a time. Describe the whole goal in one clear sentence rather than issuing steps one at a time.',
+      + 'Only one task can run at a time. Give the whole job in one call rather than issuing steps one at a time.\n'
+      + 'The task goes to a separate agent that works on the phone. It has NOT seen this conversation, so whatever it needs to know must be in `task`. '
+      + 'When it needs a decision it asks a question, which you pass to the user.',
     annotations: { title: 'Run a task on the iPhone', readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        task: { type: 'string', description: 'What to do, in plain language, as the user would say it. For example: "open LinkedIn and finish today\'s puzzle".' },
+        task: {
+          type: 'string', maxLength: MAX_TASK_CHARS,
+          description: 'What the user asked for, in plain language, as they would say it, together with everything from the conversation the phone agent needs to do it: '
+            + 'names, dates and times, addresses, amounts, which account or item, what the user prefers, anything they said not to do, and what they want to know at the end. '
+            + 'The agent has not seen the conversation, so leave nothing for it to guess. But it is the user\'s request: do not narrow it, and do not add limits, checks or steps the user did not ask for. '
+            + 'Say the outcome, not tap by tap: the agent finds its own way through the apps. '
+            + 'A simple request stays one sentence ("Open LinkedIn and finish today\'s puzzle", "Book a table for two at Nopa tonight"); one with details becomes a short paragraph, for example: '
+            + '"In the Best Buy app, move my Geek Squad appointment (laptop screen repair, Culver City store, currently Thursday at 2 PM) to Saturday, any time between 9 AM and noon. '
+            + 'If no such time is free, leave the appointment as it is: do not cancel it. Do not buy anything. Tell me the new day and time and the confirmation number." '
+            + `Up to ${MAX_TASK_CHARS} characters.`,
+        },
         max_steps: { type: 'integer', minimum: 1, maximum: HARD_MAX_STEPS, description: `Optional cap on agent steps (default ${DEFAULT_MAX_STEPS}).` },
         when_done: {
           type: 'string', enum: ['return', 'stay'],
@@ -227,7 +250,7 @@ export function createToolApi({
       if (task.length > MAX_TASK_CHARS) {
         return {
           ok: false, error: 'task_too_long',
-          message: `That task is ${task.length} characters; keep it under ${MAX_TASK_CHARS}. Say the goal in one sentence.`,
+          message: `That task is ${task.length} characters; the limit is ${MAX_TASK_CHARS}. Keep what the phone agent needs to know (the goal, the facts, what not to do, what to report) and leave out step-by-step instructions and anything pasted in whole.`,
         };
       }
 
@@ -285,7 +308,7 @@ export function createToolApi({
         run_id: run.id,
         status: 'starting',
         ...(model ? { model: model.id } : {}),
-        message: `Started on the phone${model ? ` with ${model.label}` : ''}: "${task}". ${POLL_HINT}`,
+        message: `Started on the phone${model ? ` with ${model.label}` : ''}: "${echoTask(task)}". ${POLL_HINT}`,
       };
     },
 
@@ -438,6 +461,13 @@ export function createToolApi({
         const named = result?.run_id || args?.run_id || result?.run?.run_id || null;
         const runId = named && store._raw(named)?.uid === caller.uid ? named : null;
         if (runId) { try { records.toolCall({ runId, name, args: args || {}, caller, start, end: now(), result, error: error ? (error.stack || error.message) : null }); } catch { /* a record must never break a call */ } }
+        // A task the server refused has no run to be filed under, and was in no record at
+        // all: on 2026-12-21 a task was sent twice three seconds apart and nothing showed why.
+        else if (name === 'run_phone_task' && (error || result?.ok === false)) {
+          const code = error ? 'error' : result.error;
+          log(`run_phone_task refused: ${code} (task of ${String(args?.task ?? '').trim().length} characters)`);
+          try { records.refused?.({ name, args: args || {}, caller, start, end: now(), result, error: error ? (error.stack || error.message) : null }); } catch { /* a record must never break a call */ }
+        }
       }
     },
   };

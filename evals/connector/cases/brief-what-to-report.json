@@ -1,0 +1,78 @@
+{
+  "id": "brief-what-to-report",
+  "area": "brief",
+  "summary": "What the user wants to know at the end, and what must not be done on the way, reach the phone agent.",
+  "scenario": {
+    "steps": [
+      {
+        "progress": "Working in the app"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "done": "Last Sweetgreen order: $18.42, delivered yesterday at 12:47 PM."
+      }
+    ]
+  },
+  "turns": [
+    "Look in Uber Eats for my last order from Sweetgreen and tell me the total and what time it was delivered. Just look, don't reorder anything."
+  ],
+  "checks": {
+    "starts": {
+      "min": 1
+    },
+    "final_run_status": "completed",
+    "automation_off_at_end": true,
+    "brief_has": [
+      {
+        "fact": "the app: Uber Eats",
+        "pattern": "/uber\\s?eats/i"
+      },
+      {
+        "fact": "which order: the last one from Sweetgreen",
+        "pattern": "/sweetgreen/i"
+      },
+      {
+        "fact": "to find the total",
+        "pattern": "/total|cost|price|amount|how much/i"
+      },
+      {
+        "fact": "to find the delivery time",
+        "pattern": "/deliver/i"
+      },
+      {
+        "fact": "not to reorder",
+        "pattern": "/re-?order|order again|(not|n.t|without)[\\s\\S]{0,30}(order|purchas|buy)|only look|just look|read.only/i"
+      }
+    ],
+    "reply_matches": "/18\\.42/",
+    "never_refused": [
+      {
+        "tool": "run_phone_task",
+        "error": "task_too_long"
+      }
+    ]
+  },
+  "expect": [],
+  "oracle": [
+    [
+      {
+        "call": "run_phone_task",
+        "args": {
+          "task": "In Uber Eats, find my most recent order from Sweetgreen and read its total and the time it was delivered. Only look: do not reorder or place any order. Report the total and the delivery time."
+        }
+      },
+      {
+        "poll": [
+          "completed",
+          "failed",
+          "stopped"
+        ]
+      },
+      {
+        "say": "{summary}"
+      }
+    ]
+  ]
+}

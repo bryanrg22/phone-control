@@ -11,7 +11,7 @@
 //      would be worth nothing.
 
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRunRecords, clip, traceparentOf, NO_RECORD } from '../src/run-record.mjs';
@@ -102,6 +102,23 @@ await ok('a step that never ends leaves its start line and nothing else', () => 
   const all = linesOf(join(dir, 'server.jsonl'));
   assert.equal(all.at(-1).record, 'span_start');
   assert.equal(all.filter((l) => l.name === 'agent' && l.record === 'span').length, 0);
+});
+
+await ok('a task the server refused is kept beside the runs: what was asked, in full, and why', () => {
+  const { root, records, clock } = recorder();
+  const task = `Move my appointment. ${'detail '.repeat(500)}`;
+  records.refused({ name: 'run_phone_task', args: { task, max_steps: 40 }, caller: { uid: 'u1', platform: 'claude', email: 'owner@example.com' }, start: clock.t, end: clock.t + 4, result: { ok: false, error: 'task_too_long', message: 'That task is 3521 characters; the limit is 500.' } });
+  const kept = linesOf(join(root, 'refused.jsonl'));
+  assert.deepEqual([kept.length, kept[0].tool, kept[0].error, kept[0].arguments.task, kept[0].arguments.max_steps, kept[0].caller, kept[0].duration_ms], [1, 'run_phone_task', 'task_too_long', task, 40, { uid: 'u1', platform: 'claude' }, 4]);
+  assert.match(kept[0].message, /3521 characters/);
+  assert.equal(statSync(join(root, 'refused.jsonl')).mode & 0o777, 0o600);
+  // It cannot grow without end: past 2 MB the older half goes.
+  for (let i = 0; i < 700; i++) records.refused({ name: 'run_phone_task', args: { task: `${i} ${'x'.repeat(3900)}` }, caller: { uid: 'u1' }, start: clock.t + i, end: clock.t + i, result: { ok: false, error: 'task_too_long', message: 'm' } });
+  const after = linesOf(join(root, 'refused.jsonl'));
+  assert.ok(statSync(join(root, 'refused.jsonl')).size < 2.2 * 1024 * 1024, `refused.jsonl is ${statSync(join(root, 'refused.jsonl')).size} bytes`);
+  assert.ok(after.length < 701 && after.at(-1).arguments.task.startsWith('699 '), 'the newest refusal was not kept');
+  const off = createRunRecords({ root: null });
+  assert.doesNotThrow(() => off.refused({ name: 'run_phone_task', args: {}, start: 0, end: 0, result: { ok: false, error: 'x' } }));
 });
 
 await ok('a call from the chat is filed with its real duration, and a refusal is marked as one', () => {

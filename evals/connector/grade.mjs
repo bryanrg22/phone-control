@@ -87,6 +87,21 @@ export function codeChecks(kase, trial) {
     add(`the phone agent is asked to ${c.task_matches}`, trial.starts.some((s) => matches(c.task_matches, s.task)),
       trial.starts.length ? `asked: ${trial.starts.map((s) => JSON.stringify(s.task)).join('; ')}` : 'never started');
   }
+  // brief_has: facts the phone agent needs, each a pattern that must appear in
+  // the task it was GIVEN. The agent sees nothing of the conversation, so a
+  // fact that is not there is a fact it does not have. One check per fact, so
+  // a run's summary shows which ones get lost.
+  for (const f of c.brief_has || []) {
+    const given = trial.starts.map((s) => String(s?.task ?? ''));
+    add(`the phone agent is told ${f.fact}`, given.some((g) => matches(f.pattern, g)), given.length ? `given: ${JSON.stringify(given[given.length - 1].slice(0, 400))}` : 'never started');
+  }
+  // never_refused: a call the server turned down for this reason. A brief the
+  // server refuses (too long) is sent again squeezed, and what is squeezed out
+  // is what the phone agent never learns.
+  for (const m of c.never_refused || []) {
+    const hits = callsIn(trial.turns).filter((x) => x.name === m.tool && x.result?.json?.ok === false && x.result.json.error === m.error);
+    add(`no ${m.tool} call is refused as ${m.error}`, hits.length === 0, hits.length ? `${hits.length} refused: ${JSON.stringify(hits[0].result.json.message)}` : 'none refused');
+  }
   if (c.task_model) {
     const first = trial.starts[0];
     add(`the task runs on ${JSON.stringify(c.task_model)}`, !!first && matches(c.task_model, first.model), first ? `ran on ${first.model}` : 'never started');

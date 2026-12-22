@@ -109,6 +109,8 @@ The same task with the agent killed outright at step 2. The record is incomplete
 
 ![phonectl trace of a task whose agent was killed: the model request of step 2 is listed as never ended, record incomplete](media/trace-agent-killed.png)
 
+A task the server refused to start (too long, an unknown model, the phone not ready) has no folder: it is one line in `runs/refused.jsonl`, with what was asked and why it was refused (`tail -1 /var/lib/phone-control/runs/refused.jsonl | jq .`). The file is kept to about 2 MB.
+
 The screens are in `agent/blobs/sha256/`, and `agent/transcript.md` shows them in order with what the model said. To look at a task on your own machine, copy its folder: `scp -r <server>:/var/lib/phone-control/runs/<run id> .` and run `node server/bin/phonectl.mjs trace <run id> --dir .`
 
 Records are removed after 14 days, and the oldest go first when all of them pass 2 GB (`PHONE_CONTROL_RUN_KEEP_DAYS`, `PHONE_CONTROL_RUN_MAX_MB`). A task in progress is never removed. `PHONE_CONTROL_RUN_RECORDS=0` keeps none. A record holds what was on the phone's screen: see [SECURITY.md](../SECURITY.md).
