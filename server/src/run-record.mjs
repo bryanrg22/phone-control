@@ -34,7 +34,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync, appendFileSync, renameSync, readdirSync, readFileSync, statSync, lstatSync, rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { scrub } from '../../agent/record.mjs';
 
 export const SCHEMA_VERSION = 1;
@@ -80,6 +80,9 @@ export const NO_RECORD = Object.freeze({
  * @param {(n: number) => Buffer} [o.random]
  */
 export function createRunRecords({ root, now = Date.now, log = () => {}, versionInfo = null, keepDays = 14, maxBytes = 2 * 1024 ** 3, pruneEveryMs = 10 * 60 * 1000, random = randomBytes } = {}) {
+  // Absolute, always: the agent is started in another folder and is told where
+  // to write, so a relative path would put its half of the record somewhere else.
+  root = root ? resolve(root) : null;
   const runs = new Map();           // run id → { dir, traceId, rootSpanId, head, status, broken, closed }
   const iso = (t = now()) => new Date(t).toISOString();
   const hex = (n) => random(n).toString('hex');

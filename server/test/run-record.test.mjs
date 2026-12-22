@@ -11,7 +11,7 @@
 //      would be worth nothing.
 
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRunRecords, clip, traceparentOf, NO_RECORD } from '../src/run-record.mjs';
@@ -425,6 +425,19 @@ await ok('phonectl runs and phonectl trace print it; an unknown or unsafe id is 
   assert.throws(() => phonectl(['trace', good.runId, '--dir'], { runsDir: good.root }), /--dir needs a folder/);
 });
 
+await ok('a records folder given as a relative path still gets the whole record: the agent starts in another folder', async () => {
+  const base = temp();
+  const before = process.cwd();
+  process.chdir(base);
+  let t;
+  try { t = await wholeTask({ ...CLOCK, root: 'runs' }); } finally { process.chdir(before); }
+  assert.equal(t.records.root, join(realpathSync(base), 'runs'));
+  const dir = join(base, 'runs', t.runId);
+  assert.ok(existsSync(join(dir, 'agent', 'manifest.json')), 'the agent wrote its record somewhere else');
+  assert.equal(readRun(dir).verdict, 'complete');
+  rmSync(base, { recursive: true, force: true });
+});
+
 await ok('a call that names someone else\'s task is not written into that task\'s record', async () => {
   const before = readFileSync(join(good.dir, 'server.jsonl'), 'utf8');
   const stranger = { uid: 'u2', email: 'someone-else@example.com', platform: 'claude' };
@@ -512,7 +525,7 @@ await ok('the agent is killed outright: the record shows the step it died in and
   assert.equal(exitCodeOf(report), 1);
   assert.ok(report.gaps.some((g) => /Agent step "chat claude-test-model" started .* never ended \(step 2\)/.test(g)), report.gaps.join('\n'));
   assert.ok(report.gaps.some((g) => /never finished its record/.test(g)));
-  assert.ok(report.problems.some((p) => /agent process ended badly: .*SIGKILL/.test(p)), report.problems.join('\n'));
+  assert.ok(report.problems.some((p) => /agent process ended badly: killed by SIGKILL/.test(p)), report.problems.join('\n'));
   assert.ok(renderRun(report).join('\n').includes('NEVER ENDED'));
   t.cleanup();
 });

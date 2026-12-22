@@ -219,7 +219,11 @@ export function readRun(dir, { verify = true, now = Date.now() } = {}) {
     if (a['http.request.method']) problems.push(`Request to the phone failed: ${e.name} at ${iso(e.t)} after ${fmtMs(e.duration_ms)} — ${a['error.type']}${e.r.eval?.error ? `: ${e.r.eval.error}` : ''}`);
     else if (opOf(e) === 'chat') problems.push(`Model request failed: ${e.name} (step ${e.r.eval?.step}) — ${short(why, 200)}`);
     else if (opOf(e) === 'execute_tool' && e.source === 'agent') problems.push(`Tool call failed: ${a['gen_ai.tool.name']}(${short(a['gen_ai.tool.call.arguments'], 80)}) (step ${e.r.eval?.step}) — ${short(why, 200)}`);
-    else if (e.name === 'agent') problems.push(`The agent process ended badly: exit code ${a.exit_code ?? '?'}${a.signal ? `, signal ${a.signal}` : ''}${e.r.error ? ` — ${e.r.error}` : ''}`);
+    else if (e.name === 'agent') {
+      // Exit 1 is the agent saying "not done", which the outcome above already says (agent/cli-args.mjs lists the codes).
+      const meaning = { 2: 'it rejected its arguments', 42: 'the model API failed for good', 43: 'the phone stopped answering' }[a.exit_code];
+      if (a.exit_code !== 1 || a.signal || e.r.error) problems.push(`The agent process ended badly: ${a.signal ? `killed by ${a.signal}` : `exit code ${a.exit_code ?? '?'}`}${meaning ? ` (${meaning})` : ''}${e.r.error ? ` — ${e.r.error}` : ''}`);
+    }
     else if (!e.name.startsWith('tools/call')) problems.push(`Server step "${e.name}" failed at ${iso(e.t)}: ${short(why, 200)}`);
   }
 
