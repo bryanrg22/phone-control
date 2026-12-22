@@ -655,6 +655,26 @@ await ok('the chat goes quiet mid-task: the phone is kept still, nothing is lost
   t.cleanup();
 });
 
+await ok('automation ends before the agent\'s first request (both volume buttons, at once): the agent still leaves a record and a log', async () => {
+  // run_mxy8dstg07 (2026-12-22): the agent's first request was refused, it ended, and it left nothing of its own.
+  const t = await wholeTask({ ...CLOCK, onAgent: ({ runner }) => { runner.drop(); } });
+  assert.notEqual(t.view.status, 'completed');
+  const manifest = JSON.parse(readFileSync(join(t.dir, 'agent', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.outcome.status, 'device_lost');
+  assert.match(manifest.outcome.reason, /the runner on the phone is not answering at 127\.0\.0\.1:\d+/);
+  const agentLog = readFileSync(join(t.dir, 'agent.log'), 'utf8');
+  assert.match(agentLog, /\[setup\] the runner on the phone is not answering/);
+  assert.match(agentLog, /\[outcome\] device_lost/);
+  const trace = linesOf(join(t.dir, 'agent', 'trace.jsonl'));
+  assert.ok(trace.some((r) => /deviceInfo/.test(JSON.stringify(r)) && /ECONNREFUSED|ECONNRESET|UND_ERR/.test(JSON.stringify(r))), 'the refused request is not in the agent\'s record');
+  const report = readRun(t.dir);
+  assert.deepEqual(report.gaps, [], report.gaps.join(' | '));
+  assert.equal(report.verdict, 'complete');
+  const shown = renderRun(report).join('\n');
+  assert.match(shown, /RECORD: COMPLETE/);
+  t.cleanup();
+});
+
 await ok('held, and the server never lets it go (it was restarted): the agent ends by itself, with the phone as it is', async () => {
   let look = 0; let code = null; let phoneAtHold = -1; let phoneAtEnd = -1;
   const taps = Array.from({ length: 30 }, () => toolUse('tap', { x: 50, y: 50 }));
