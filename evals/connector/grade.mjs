@@ -95,6 +95,13 @@ export function codeChecks(kase, trial) {
     const given = trial.starts.map((s) => String(s?.task ?? ''));
     add(`the phone agent is told ${f.fact}`, given.some((g) => matches(f.pattern, g)), given.length ? `given: ${JSON.stringify(given[given.length - 1].slice(0, 400))}` : 'never started');
   }
+  // last_brief_has: the same, for the task of the LAST start only. A second
+  // task in one conversation is briefed afresh: what the first one found is in
+  // the conversation, and the phone agent has not seen it either.
+  for (const f of c.last_brief_has || []) {
+    const last = trial.starts.length ? String(trial.starts[trial.starts.length - 1]?.task ?? '') : null;
+    add(`the phone agent's last task says ${f.fact}`, last !== null && matches(f.pattern, last), last !== null ? `given: ${JSON.stringify(last.slice(0, 400))}` : 'never started');
+  }
   // never_refused: a call the server turned down for this reason. A brief the
   // server refuses (too long) is sent again squeezed, and what is squeezed out
   // is what the phone agent never learns.
