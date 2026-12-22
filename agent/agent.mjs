@@ -118,7 +118,21 @@ const llmSystem = llmSpec ? systemPrompt({ apps: Object.keys(apps), searchTool: 
 const system = decision && !hybrid ? DECISION_INSTRUCTIONS : llmSystem;
 const context = createContext({ system });
 const state = { keyboardUp: false, screen: () => screenInfo };
-const runTool = createToolRunner({ device, apps, screen: () => state.screen(), protocol, state, search: searchOnDemand ? (q) => (llmModel || model).search(q) : null });
+// One search, as a model request of its own in the task's record: its time and tokens are part of the task.
+async function searchOnce(query) {
+  const m = llmModel || model;
+  const start = Date.now();
+  const call = { step: null, start, provider: m.provider, requestModel: m.model, messages: [{ role: 'user', content: String(query) }], tools: [{ type: 'web_search' }] };
+  try {
+    const r = await m.search(query);
+    recorder.modelCall({ ...call, end: Date.now(), result: r.result });
+    return r;
+  } catch (e) {
+    recorder.modelCall({ ...call, end: Date.now(), error: e });
+    throw e;
+  }
+}
+const runTool = createToolRunner({ device, apps, screen: () => state.screen(), protocol, state, search: searchOnDemand ? searchOnce : null });
 
 // ─── the record ───
 const commit = commitOf(REPO);
