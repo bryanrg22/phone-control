@@ -647,6 +647,10 @@ await ok('the chat goes quiet mid-task: the phone is kept still, nothing is lost
   const shown = renderRun(report).join('\n');
   assert.match(shown, /HELD\s+the phone is kept still\s+the chat has not checked on the task/);
   assert.match(shown, /RELEASED the agent carries on\s+a status check arrived after/);
+  assert.match(shown, /status checks from the chat \(longest quiet [\d.]+ (ms|s)\) · phone kept still once, [\d.]+ (ms|s) in all/);
+  assert.ok(report.totals.holds === 1 && report.totals.held_ms >= 900 && report.totals.held_ms < 5000, JSON.stringify([report.totals.holds, report.totals.held_ms]));
+  assert.equal(readRun(good.dir).totals.holds, 0);
+  assert.doesNotMatch(renderRun(readRun(good.dir)).join('\n'), /kept still/);
   assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
   t.cleanup();
 });
