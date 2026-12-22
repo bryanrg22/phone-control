@@ -94,7 +94,7 @@ async function hybridRun({ chooser, llm, screen, maxSteps = 10, threshold = 0.5,
     async decide({ candidates, state: st }) {
       asked.push({ candidates, state: st });
       const step = chooser[Math.min(i++, chooser.length - 1)];
-      const [value, p] = typeof step === 'function' ? step(candidates) : step;
+      const [value, p] = typeof step === 'function' ? step(candidates, { runner }) : step;
       if (!candidates.some((c) => c.value === value)) throw new Error(`test chose ${value}, not offered: ${candidates.map((c) => c.value).join(',')}`);
       return { choice: value, probability: p, confidence: p, probabilities: Object.fromEntries(candidates.map((c) => [c.value, c.value === value ? p : 0])), usage: { input_tokens: 10, output_tokens: 0, cache_read_input_tokens: 0, cache_write_input_tokens: null, reasoning_output_tokens: null }, responseId: null, responseModel: 'chooser', raw: {} };
     },
@@ -115,7 +115,7 @@ async function hybridRun({ chooser, llm, screen, maxSteps = 10, threshold = 0.5,
     llm: { model, context: createContext({ system: 'You are an agent.' }), toolDefs: toolDefinitions({ apps, handBack: sticky }), threshold, sticky },
   });
   recorder.finish(outcome);
-  await runner.close();
+  await runner.close().catch(() => {});   // a test may have dropped it already
   return { outcome, runner, asked, llmCalls, logs };
 }
 const alarmScreen = (s) => (s.app === 'com.apple.mobiletimer' ? tree(el('Add', { x: 300, y: 80 }), el('Save', { x: 260, y: 80 })) : tree(el('Clock', { x: 40, y: 300 })));
@@ -192,6 +192,16 @@ console.log('the hybrid loop:');
   const hard = Object.assign(new Error('API error 401'), { nonRecoverable: true });
   const { outcome } = await hybridRun({ chooser: [['done', 0.9]], llm: [hard], screen: () => tree(el('Home')) });
   check('a non-recoverable LLM error ends the run as errored', outcome.status === 'errored');
+}
+
+{
+  // Both volume buttons, between two steps: the next request to the phone is refused.
+  const { outcome, asked, llmCalls } = await hybridRun({
+    chooser: [['open_clock', 0.99], (c, { runner }) => { runner.drop(); return [c.find((x) => x.description.startsWith('Tap "Add"')).value, 0.9]; }, ['done', 0.9]],
+    llm: [{ role: 'assistant', content: null, tool_calls: [toolCall('taskFailed', { reason: 'an account made up after the phone was gone' })] }],
+    screen: alarmScreen,
+  });
+  check('automation ended on the phone mid-run: device_lost at that step, and neither model is asked again', outcome.status === 'device_lost' && outcome.steps === 2 && /stopped answering \((ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET)\)/.test(outcome.reason) && asked.length === 2 && llmCalls.length === 0, `${JSON.stringify(outcome)} asked=${asked.length} llm=${llmCalls.length}`);
 }
 
 console.log('sticky escalation:');
