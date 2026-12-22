@@ -243,9 +243,17 @@ export function createSupervisorClient({ supervisorPath, env = process.env, node
   }
 
   /** Swipe away another app's banner covering the top of the screen. null if it could not be tried. */
-  async function prepareScreen({ address, udid }) {
+  async function prepareScreen({ address, udid }, { leaveApp = null } = {}) {
     try {
-      const { stdout } = await execFn(node, [supervisorPath, '--prepare-screen', ...ids({ address, udid })], { env, timeout: 60000, maxBuffer: 4 * 1024 * 1024 });
+      const { stdout } = await execFn(node, [supervisorPath, '--prepare-screen', ...(leaveApp ? ['--leave-app', String(leaveApp)] : []), ...ids({ address, udid })], { env, timeout: 60000, maxBuffer: 4 * 1024 * 1024 });
+      return JSON.parse(stdout);
+    } catch { return null; }
+  }
+
+  /** The apps installed on the phone, { apps: { name: bundle id } | null, error? }. null if it could not be tried. */
+  async function listApps({ address, udid }) {
+    try {
+      const { stdout } = await execFn(node, [supervisorPath, '--list-apps', ...ids({ address, udid })], { env, timeout: 60000, maxBuffer: 16 * 1024 * 1024 });
       return JSON.parse(stdout);
     } catch { return null; }
   }
@@ -258,5 +266,5 @@ export function createSupervisorClient({ supervisorPath, env = process.env, node
     } catch { return null; }
   }
 
-  return { inspect, startArm, cancelArm, keepWarm, suspend, screenState, prepareScreen, launchApp, _inFlight: inFlight, _warming: warming };
+  return { inspect, startArm, cancelArm, keepWarm, suspend, screenState, prepareScreen, listApps, launchApp, _inFlight: inFlight, _warming: warming };
 }

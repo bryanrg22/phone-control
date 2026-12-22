@@ -58,6 +58,7 @@ import { createSupervisorClient, parseDeviceOverrides } from './preflight.mjs';
 import { createKeepWarm } from './keep-warm.mjs';
 import { createVersionInfo, toolsFingerprint } from './version.mjs';
 import { createTaskRunner } from './task-runner.mjs';
+import { createPhoneApps } from './phone-apps.mjs';
 import { createPrefs } from './prefs.mjs';
 import { providerKeyPresent } from './models.mjs';
 import { loadDevices } from './devices.mjs';
@@ -587,8 +588,8 @@ export function buildProductionApp(env = process.env) {
     path: env.CONNECTOR_PREFS || join(dirname(storePath), 'prefs.json'),
     defaultModel: env.CONNECTOR_DEFAULT_MODEL,
   });
-  const launchAgent = ({ run, device, model, record }) => startAgentProcess({
-    run, store, repoRoot: agentRoot, record,
+  const launchAgent = ({ run, device, model, record, apps = null }) => startAgentProcess({
+    run, store, repoRoot: agentRoot, record, phoneApps: apps,
     deferDeviceLost: true,            // the task runner asks the supervisor why the phone went quiet
     driverHost: device.address,
     driverPort: Number(env.CONNECTOR_RUNNER_PORT || 22087),
@@ -605,6 +606,9 @@ export function buildProductionApp(env = process.env) {
   // A task owns the whole cycle: start automation, run, put it down again.
   const taskRunner = createTaskRunner({
     store, devices, supervisor, startAgent: launchAgent, log, records,
+    // The phone's own app list for the agent (phone-apps.mjs). PHONE_CONTROL_APP_LIST=0:
+    // the agent keeps to its built-in names and the phone is not asked.
+    phoneApps: env.PHONE_CONTROL_APP_LIST === '0' ? null : createPhoneApps({ listApps: supervisor.listApps, log }),
     // Where a finished task leaves the phone unless it was asked to stay put.
     returnApp: env.CONNECTOR_RETURN_APP || 'com.anthropic.claude',
     limits: {

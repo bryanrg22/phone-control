@@ -9,6 +9,8 @@
 //   --suspend        --address IP --udid ID   → stop the runner, LEAVE the tunnel warm; JSON
 //   --screen-state   --address IP --udid ID   → what the phone's own screen says (locked? Wi-Fi?); JSON
 //   --prepare-screen --address IP --udid ID   → swipe away another app's banner covering the top; JSON
+//   --prepare-screen --leave-app ID …         → the same, and if app ID is in front, press Home first; JSON
+//   --list-apps  --address IP --udid ID       → the apps installed on the phone, { name: bundle id }, read over the tunnel; JSON
 //   --launch-app ID  --address IP --udid ID   → bring an app to the front (through the runner, or over the tunnel if it is down); JSON
 //
 // How automation starts (docs/architecture.md has the long version):
@@ -35,6 +37,7 @@ import { mkdirSync, writeFileSync, readFileSync, openSync, readdirSync, existsSy
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseScreenState, findBanner, bannerSwipe } from './screen-state.mjs';
+import { appNames } from './apps.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -645,22 +648,44 @@ async function runnerPost(path, body, timeoutMs = 20000) {
  * up. Deterministic on purpose — one fixed gesture, checked afterwards, at most
  * three tries. Finds nothing → touches nothing.
  */
-async function modePrepareScreen() {
+async function modePrepareScreen(leaveApp = '') {
   const out = { runnerHealthy: true, bannerFound: false, swipes: 0, cleared: null, text: null };
-  try {
+  const clearBanner = async () => {
+    let left = false;
     for (let i = 0; i < 3; i++) {
       const tree = await (await runnerPost('/viewHierarchy', { appIds: [], excludeKeyboardElements: true })).json();
       const banner = findBanner(tree);
-      if (!banner) { out.cleared = out.bannerFound ? true : null; break; }
+      if (!banner) { if (left) out.cleared = true; left = false; break; }
       out.bannerFound = true; out.text = banner.text; out.frame = banner.frame;
       await runnerPost('/swipeV2', bannerSwipe(banner.frame));
       out.swipes += 1;
-      out.cleared = false;
+      out.cleared = false; left = true;
       await sleep(0.7);
     }
-    if (out.bannerFound && out.cleared === false) {
+    if (left) {
       const tree = await (await runnerPost('/viewHierarchy', { appIds: [], excludeKeyboardElements: true })).json();
       out.cleared = !findBanner(tree);
+    }
+  };
+  const inFront = async (id) => (await (await runnerPost('/runningApp', { appIds: [id] })).json()).runningAppBundleId === id;
+  try {
+    await clearBanner();
+    // The chat that asked for the task is often the app in front (the task was
+    // started from the phone). Its screen is a conversation ABOUT this task,
+    // with buttons of its own: an agent that starts there reads it as the job
+    // (run_mxxxdk5w02, 2026-12-21: fifteen steps tapping the chat's own
+    // controls). So leave it, with one Home press, checked afterwards. Any
+    // other app in front is left alone: the task may be about it.
+    if (leaveApp) {
+      if (!/^[A-Za-z0-9.-]{3,200}$/.test(leaveApp)) throw new Error('--leave-app needs a bundle id');
+      out.leave = { app: leaveApp, inFront: await inFront(leaveApp), left: null };
+      if (out.leave.inFront) {
+        await runnerPost('/pressButton', { button: 'home' });
+        await sleep(1.2);
+        out.leave.left = !(await inFront(leaveApp));
+        // Leaving the chat mid-reply is what makes its banner drop down.
+        await clearBanner();
+      }
     }
   } catch (e) {
     out.runnerHealthy = false; out.error = String(e.message || e).slice(0, 160);
@@ -730,6 +755,31 @@ async function modeScreenState() {
 
 async function modeStatus() {
   process.stdout.write(JSON.stringify(await buildStatus(), null, 2) + '\n');
+}
+
+/**
+ * The apps installed on the phone, { display name: bundle id }, from the
+ * phone's own installation service over the tunnel (no runner needed, nothing
+ * shown on the phone). The apps a person installed ("User" apps): the ones
+ * Apple ships are the same on every phone and the agent knows them already.
+ * (iPhone 15 Pro, iOS 27.3, 2026-12-21: 258 apps in 5.9 s.)
+ */
+async function modeListApps() {
+  const out = { apps: null, count: 0 };
+  const t0 = Date.now();
+  try {
+    await discoverLiveTunnel();
+    if (!rsdAddress || !rsdPort || !adoptedLive) throw new Error('no live tunnel to the phone');
+    const { stdout } = await execFileP(TUNNEL_PYTHON,
+      ['-m', 'pymobiledevice3', 'apps', 'list', '--rsd', rsdAddress, String(rsdPort), '-t', 'User'],
+      { timeout: 40000, maxBuffer: 64 * 1024 * 1024 });
+    out.apps = appNames(JSON.parse(stdout));
+    out.count = Object.keys(out.apps).length;
+  } catch (e) {
+    out.error = String(e.stderr || e.message || e).split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) || 'failed';
+  }
+  out.ms = Date.now() - t0;
+  process.stdout.write(JSON.stringify(out) + '\n');
 }
 
 async function modeSuspend() {
@@ -858,11 +908,12 @@ async function main() {
   if (has('--status')) { await modeStatus(); return 0; }
   if (has('--suspend')) { await modeSuspend(); return 0; }
   if (has('--screen-state')) { await modeScreenState(); return 0; }
-  if (has('--prepare-screen')) { await modePrepareScreen(); return 0; }
+  if (has('--prepare-screen')) { await modePrepareScreen(flag('--leave-app', '')); return 0; }
+  if (has('--list-apps')) { await modeListApps(); return 0; }
   if (has('--launch-app')) { await modeLaunchApp(flag('--launch-app', '')); return 0; }
   if (has('--tunnel-only')) return await modeOnce({ tunnelOnly: true });
   if (has('--once')) return await modeOnce();
-  process.stderr.write('usage: supervisor.mjs (--status | --once | --tunnel-only | --suspend | --screen-state | --prepare-screen | --launch-app ID) --address IP --udid ID\n');
+  process.stderr.write('usage: supervisor.mjs (--status | --once | --tunnel-only | --suspend | --screen-state | --prepare-screen [--leave-app ID] | --list-apps | --launch-app ID) --address IP --udid ID\n');
   return 2;
 }
 

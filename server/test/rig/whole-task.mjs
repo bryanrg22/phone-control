@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createRunStore } from '../../src/runs.mjs';
 import { createRunRecords } from '../../src/run-record.mjs';
 import { createTaskRunner } from '../../src/task-runner.mjs';
+import { createPhoneApps } from '../../src/phone-apps.mjs';
 import { createToolApi } from '../../src/tool-api.mjs';
 import { createMcpHandler } from '../../src/mcp.mjs';
 import { startAgentProcess } from '../../src/agent-runner.mjs';
@@ -32,6 +33,7 @@ export const CALLER = { uid: 'u1', email: 'owner@example.com', platform: 'claude
  * @param {string|null} [o.root]           where records go; null = records off; default a new temp folder
  * @param {string} [o.task]
  * @param {(ctx) => void} [o.onAgent]      called with { proc, runner, model } when the agent has started
+ * @param {object|null} [o.phoneApps]     what the phone lists as installed, { name: bundle id }; null: it cannot be read; left out: the server keeps no list
  * @param {boolean} [o.poll]               false: the chat never checks status (it walked away)
  * @param {(ctx) => Promise<void>} [o.chat] plays the chat in place of the status-checking loop: given { api, mcp, runId, store, runner, model, agent(), sleep }
  * @param {object} [o.limits]              task-runner limits
@@ -40,7 +42,7 @@ export const CALLER = { uid: 'u1', email: 'owner@example.com', platform: 'claude
  * @param {number} [o.maxSteps]
  * @returns everything a test needs: { root, runId, dir, view, runner, model, statusOpts, cleanup }
  */
-export async function wholeTask({ script, screen = () => tree(el('Home')), root, task = 'Set an alarm for 6:45', onAgent = null, poll = true, chat = null, limits = {}, supervisor = {}, phone = null, maxSteps = 10, versionInfo = () => ({ release: '0.0.0-test', commit: 'abc123', server: 's', agent: 'a', device: 'd', stale: false }) }) {
+export async function wholeTask({ script, screen = () => tree(el('Home')), root, task = 'Set an alarm for 6:45', onAgent = null, poll = true, chat = null, phoneApps = undefined, limits = {}, supervisor = {}, phone = null, maxSteps = 10, versionInfo = () => ({ release: '0.0.0-test', commit: 'abc123', server: 's', agent: 'a', device: 'd', stale: false }) }) {
   const made = root === undefined;
   if (made) root = join(mkdtempSync(join(tmpdir(), 'run-records-')), 'runs');
   const state = mkdtempSync(join(tmpdir(), 'whole-task-state-'));
@@ -72,13 +74,15 @@ export async function wholeTask({ script, screen = () => tree(el('Home')), root,
     // Key-shaped (not a key), so the records' scrubbing is exercised.
     ANTHROPIC_API_KEY: `sk-ant-api03-${'TESTKEY0'.repeat(8)}`, ANTHROPIC_BASE_URL: model.url,
   };
-  const startAgent = ({ run, record }) => {
-    const started = startAgentProcess({ run, store, repoRoot: REPO, driverHost: '127.0.0.1', driverPort: runner.port, provider: 'anthropic', model: 'claude-test-model', env, record, deferDeviceLost: true, onLog: (line) => log(`agent | ${line}`) });
+  const startAgent = ({ run, record, apps = null }) => {
+    const started = startAgentProcess({ run, store, repoRoot: REPO, driverHost: '127.0.0.1', driverPort: runner.port, provider: 'anthropic', model: 'claude-test-model', env, record, deferDeviceLost: true, phoneApps: apps, onLog: (line) => log(`agent | ${line}`) });
     agentProc = started.proc;
     if (onAgent) onAgent({ proc: started.proc, runner, model, store, run });
     return started;
   };
-  const taskRunner = createTaskRunner({ store, devices, supervisor: sup, startAgent, log, records, returnApp: 'com.anthropic.claude', limits: { watchEveryMs: 300, clientCheckMs: 100, ...limits } });
+  const taskRunner = createTaskRunner({ store, devices, supervisor: sup, startAgent, log, records, returnApp: 'com.anthropic.claude',
+    // The real list keeper over a scripted phone: phoneApps is what the phone lists (null: it cannot be read).
+    ...(phoneApps === undefined ? {} : { phoneApps: createPhoneApps({ listApps: async () => (phoneApps ? { apps: phoneApps } : { apps: null, error: 'no live tunnel to the phone' }), log }) }), limits: { watchEveryMs: 300, clientCheckMs: 100, ...limits } });
   let whole = null;
   const api = createToolApi({ store, devices, log, records, statusWaitMs: 150, startRun: (ctx) => { whole = taskRunner.start({ ...ctx, model: { id: 'claude-test-model', label: 'Test model' } }); } });
 

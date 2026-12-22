@@ -59,6 +59,7 @@ export function createTaskRunner({
   log = () => {}, sleep = sleepMs, now = Date.now, limits = {},
   returnApp = null,                  // bundle id to bring forward when a task ends, e.g. the Claude app
   records = null,                    // run-record.mjs: each step below is written to the task's record
+  phoneApps = null,                  // phone-apps.mjs: the phone's own app list, handed to the agent
 }) {
   if (!store || !devices || !supervisor || typeof startAgent !== 'function') {
     throw new Error('createTaskRunner requires { store, devices, supervisor, startAgent }');
@@ -218,12 +219,30 @@ export function createTaskRunner({
       // Clear the top of the screen BEFORE the agent looks at it: the Claude
       // app's own "Claude's reply" banner sits there, over the back buttons,
       // until someone swipes it away. A fixed gesture, not the agent's call.
-      const prep = await rec.span('prepare_screen', {}, () => supervisor.prepareScreen?.(device));
+      // And leave the chat that asked for the task, if it is the app in front:
+      // its screen is a conversation about this very task, and an agent that
+      // starts there takes it for the job (supervisor --prepare-screen).
+      const prep = await rec.span('prepare_screen', returnApp ? { leave_app: returnApp } : {}, () => supervisor.prepareScreen?.(device, { leaveApp: returnApp }), {
+        result: (p) => (p?.leave?.inFront && p.leave.left === false
+          ? { status: 'ERROR', error: `${p.leave.app} was in front and could not be left: the agent starts on the chat's own screen`, result: p }
+          : { result: p ?? null }),
+      });
       if (prep?.bannerFound) log(`run ${run.id}: banner "${prep.text}" over the screen — ${prep.cleared ? 'swiped away' : 'could NOT be cleared'} (${prep.swipes} swipe(s))`);
+      if (prep?.leave?.inFront) log(`run ${run.id}: ${prep.leave.app} was in front — ${prep.leave.left ? 'left it for the Home screen' : 'could NOT leave it'}`);
       if (terminal(run)) return;
 
+      // The apps this phone really has, so the agent can open any of them by name.
+      let apps = null;
+      if (phoneApps) {
+        const listed = await rec.span('list_apps', {}, () => phoneApps.get(device), {
+          result: (r) => ({ ...(r.apps ? {} : { status: 'ERROR', error: `the phone's apps could not be read (${r.error || 'no answer'}): the agent has only its built-in names` }), result: { from: r.from, count: r.count, age_ms: r.ageMs, ...(r.error ? { error: r.error } : {}) } }),
+        });
+        apps = listed.apps;
+        if (terminal(run)) return;
+      }
+
       store.note(run.id, `Working on your phone with ${model.label}…`);
-      ({ proc } = startAgent({ run, device, model, record: rec }));
+      ({ proc } = startAgent({ run, device, model, record: rec, apps }));
       const ended = new Promise((resolve) => { proc.once('close', resolve); proc.once('error', resolve); });
       await Promise.race([ended, watch(run, device, proc, rec), client]);
       await Promise.race([ended, sleep(5000)]);             // let a killed agent actually exit
@@ -254,6 +273,8 @@ export function createTaskRunner({
       }
       if (!terminal(run)) fail(run, 'The task ended without a result.', 'no terminal state');
       rec.close();
+      // For the next task, which then does not wait: read the app list again if it is getting old.
+      if (phoneApps && device?.address && runnerWasUp) phoneApps.refresh(device).catch(() => {});
     }
   }
 

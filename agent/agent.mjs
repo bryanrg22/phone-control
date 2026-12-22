@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseAgentArgs, helpText } from './cli-args.mjs';
 import { createProtocol } from './protocol.mjs';
-import { createDevice, installedApps } from './device.mjs';
+import { createDevice, installedApps, keyboardCandidates } from './device.mjs';
 import { createModel, createDecider, isDecisionProvider, parseHybridModel, HYBRID_PROVIDER, KEY_ENV } from './providers/index.mjs';
 import { toolDefinitions, createToolRunner } from './tools.mjs';
 import { systemPrompt } from './prompt.mjs';
@@ -48,11 +48,14 @@ const apiKey = hybrid ? null : keyFor(cfg.provider);
 const hybridKeys = hybrid ? { chooser: keyFor(hybrid.chooser.provider), llm: keyFor(hybrid.llm.provider) } : null;
 
 // ─── the phone ───
-const { apps, source: appsSource } = await installedApps({ simulatorUdid: cfg.simulator });
+// A real phone's own app list, read by the server over the tunnel and handed over.
+let phoneApps = null;
+if (process.env.AGENT_PHONE_APPS) { try { phoneApps = JSON.parse(process.env.AGENT_PHONE_APPS); } catch { log('[setup] AGENT_PHONE_APPS is not JSON: using the built-in app names'); } }
+const { apps, source: appsSource, fromPhone } = await installedApps({ simulatorUdid: cfg.simulator, phoneApps });
 // Requests to the phone made before the record exists are held, then filed with it.
 let deviceCallSink = null;
 const earlyDeviceCalls = [];
-const device = createDevice({ host: cfg.driverHost, port: cfg.driverPort, knownApps: Object.values(apps), onCall: (c) => (deviceCallSink ? deviceCallSink(c) : earlyDeviceCalls.push(c)) });
+const device = createDevice({ host: cfg.driverHost, port: cfg.driverPort, knownApps: fromPhone ? keyboardCandidates(apps, cfg.task) : Object.values(apps), onCall: (c) => (deviceCallSink ? deviceCallSink(c) : earlyDeviceCalls.push(c)) });
 let screenInfo;
 try { screenInfo = await device.info(); } catch (e) {
   emit('infra', { detail: `the runner on the phone is not answering at ${device.address}: ${e.message}` });

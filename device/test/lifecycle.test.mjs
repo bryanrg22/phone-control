@@ -663,6 +663,52 @@ await scenario('stopped on the phone: the chat app is still brought to the front
   assert.deepEqual([bad.launched, A.counters.dvtLaunches], [false, 1], 'a malformed bundle id reached the developer service');
 });
 
+await scenario('before a task: the chat app that asked for it is left with one Home press; any other app is left alone', async () => {
+  await armOk(A);
+  const CHAT = 'com.anthropic.claude';
+  A.foregroundApp = 'com.bestbuy.buyphone'; A.buttons.length = 0;
+  const other = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
+  assert.deepEqual([other.leave.inFront, other.leave.left, A.buttons.length, A.foregroundApp], [false, null, 0, 'com.bestbuy.buyphone'], 'Home was pressed with another app in front: the person was pulled out of the app the task may be about');
+  A.foregroundApp = CHAT;
+  const plain = await h.mode(A, '--prepare-screen');
+  assert.deepEqual([plain.leave, A.buttons.length, A.foregroundApp], [undefined, 0, CHAT], 'without --leave-app nothing may be pressed');
+  const left = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
+  assert.deepEqual([left.leave.inFront, left.leave.left, A.buttons, A.foregroundApp], [true, true, ['home'], 'com.apple.springboard'], JSON.stringify(left));
+  // Leaving the chat mid-reply drops its banner: it is cleared too, before the agent looks.
+  A.foregroundApp = CHAT; A.buttons.length = 0; A.swipes.length = 0; A.bannerOnLeave = { app: CHAT, text: 'Claude’s reply' };
+  const withBanner = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
+  assert.deepEqual([withBanner.leave.left, withBanner.bannerFound, withBanner.cleared, withBanner.swipes, A.banner], [true, true, true, 1, null], JSON.stringify(withBanner));
+  // A Home press that does nothing is reported, not assumed to have worked.
+  A.foregroundApp = CHAT; A.homeStuck = true;
+  const stuck = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
+  assert.deepEqual([stuck.leave.inFront, stuck.leave.left], [true, false]);
+  A.homeStuck = false; A.buttons.length = 0;
+  const bad = await h.mode(A, '--prepare-screen', '--leave-app', 'not a bundle; rm -rf');
+  assert.equal(A.buttons.length, 0, 'a malformed bundle id led to a button press');
+  assert.ok(bad.error, 'a malformed bundle id was accepted');
+  A.foregroundApp = 'com.apple.springboard';
+});
+
+await scenario('the phone\'s own list of installed apps is read over the tunnel: no runner, nothing on the screen', async () => {
+  await armOk(A);
+  await suspend(A);                                // runner down, tunnel warm: the state between tasks
+  const starts = A.counters.runnerStarts;
+  A.userApps = {
+    'com.bestbuy.buyphone': { CFBundleDisplayName: 'Best Buy', CFBundleName: 'BestBuy' },
+    'com.example.noname': { CFBundleName: 'Fallback Name' },
+    'com.example.blank': { CFBundleDisplayName: '   ' },
+    'com.example.twin.b': { CFBundleDisplayName: 'Twin' }, 'com.example.twin.a': { CFBundleDisplayName: 'Twin' },
+  };
+  const r = await h.mode(A, '--list-apps');
+  assert.deepEqual(r.apps, { 'Best Buy': 'com.bestbuy.buyphone', 'Fallback Name': 'com.example.noname', Twin: 'com.example.twin.a' }, JSON.stringify(r));
+  assert.equal(r.count, 3);
+  assert.equal(A.counters.runnerStarts, starts, 'listing the apps started the runner (the banner would show)');
+  A.appsListFails = true;
+  const failed = await h.mode(A, '--list-apps');
+  assert.deepEqual([failed.apps, /ConnectionTerminatedError/.test(failed.error)], [null, true], JSON.stringify(failed));
+  A.appsListFails = false; A.userApps = null;
+});
+
 // ─── report ──────────────────────────────────────────────────────────────────
 
 const failed = results.filter((r) => r.status === 'FAIL');

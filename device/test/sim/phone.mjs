@@ -188,6 +188,10 @@ export class SimPhone {
     this.lockedStartSilent = false;
     this.banner = null;            // another app's Live Activity expanded over the top: { text }
     this.foregroundApp = 'com.apple.springboard';
+    this.buttons = [];            // every hardware button the runner was asked to press
+    this.homeStuck = false;       // true: a Home press is accepted and does nothing
+    this.bannerOnLeave = null;    // { app, text }: leaving this app drops a banner
+    this.userApps = null;         // what `apps list -t User` answers; null → a default listing
     this.swipes = [];
   }
 
@@ -259,7 +263,7 @@ export class SimPhone {
     if (req.url === '/deviceInfo') return send({ sim: true, udid: this.udid, widthPoints: 393, heightPoints: 852 });
     if (req.url === '/hostInfo') return send({ env: this.runner ? this.runner.env : {} });
     if (req.url === '/viewHierarchy') return send(this.viewHierarchy());
-    if (req.method === 'POST' && ['/swipeV2', '/launchApp', '/runningApp'].includes(req.url)) {
+    if (req.method === 'POST' && ['/swipeV2', '/launchApp', '/runningApp', '/pressButton'].includes(req.url)) {
       let body = '';
       req.on('data', (d) => { body += d; });
       req.on('end', () => {
@@ -275,6 +279,15 @@ export class SimPhone {
           return send({});
         }
         if (req.url === '/launchApp') { this.foregroundApp = j.bundleId; return send({}); }
+        if (req.url === '/pressButton') {
+          this.buttons.push(j.button);
+          if (j.button === 'home' && !this.homeStuck) {
+            // Leaving an app that is mid-reply drops its banner over the Home screen.
+            if (this.bannerOnLeave && this.foregroundApp === this.bannerOnLeave.app) { this.banner = { text: this.bannerOnLeave.text, stubborn: 0 }; this.bannerOnLeave = null; }
+            this.foregroundApp = 'com.apple.springboard';
+          }
+          return send({});
+        }
         return send({ runningAppBundleId: (j.appIds || []).includes(this.foregroundApp) ? this.foregroundApp : 'com.apple.springboard' });
       });
       return undefined;
@@ -483,6 +496,13 @@ export class SimWorld {
       if (phone.locked) { phone.counters.mountsRefused += 1; reply({ ok: false, error: 'DeviceLocked' }); sock.end(); return; }
       phone.ddiMounted = true; phone.counters.mounts += 1;
       reply({ ok: true }); sock.end();
+      return;
+    }
+    if (req.op === 'apps-list') {
+      // The installation service: needs the tunnel only, not the Disk Image or the runner.
+      if (phone.appsListFails) { reply({ ok: false, error: 'ConnectionTerminatedError' }); sock.end(); return; }
+      phone.counters.appLists = (phone.counters.appLists || 0) + 1;
+      reply({ ok: true, type: req.type, apps: phone.userApps || { 'com.bestbuy.buyphone': { CFBundleDisplayName: 'Best Buy', CFBundleName: 'BestBuy', ApplicationType: 'User' } } }); sock.end();
       return;
     }
     if (req.op === 'dvt-launch') {
