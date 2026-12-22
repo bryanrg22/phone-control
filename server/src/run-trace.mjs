@@ -321,7 +321,7 @@ function describe(e, payloads) {
     const p = a.result || {};
     const did = [];
     if (p.bannerFound) did.push(`banner "${short(p.text ?? '', 40)}" ${p.cleared ? 'swiped away' : 'could NOT be cleared'}`);
-    if (p.leave) did.push(p.leave.inFront ? (p.leave.left ? `${p.leave.app} was in front: left it for the Home screen` : `${p.leave.app} was in front and could NOT be left`) : `${p.leave.app} was not in front: the screen was left as it was`);
+    if (p.leave) did.push(p.leave.inFront ? (p.leave.left ? `${p.leave.app} was in front: left it for the Home screen${p.leave.presses > 1 ? ` (it took ${p.leave.presses} Home presses)` : ''}` : `${p.leave.app} was in front and could NOT be left${p.leave.presses ? ` (${p.leave.presses} Home presses)` : ''}`) : `${p.leave.app} was not in front: the screen was left as it was`);
     return ['server  prepare_screen', did.join('; ') || short(e.r.error ?? '', n) || 'nothing to clear'];
   }
   if (e.name === 'list_apps' && e.type === 'span') {

@@ -648,6 +648,7 @@ async function runnerPost(path, body, timeoutMs = 20000) {
  * up. Deterministic on purpose — one fixed gesture, checked afterwards, at most
  * three tries. Finds nothing → touches nothing.
  */
+const LEAVE_PRESSES = 3;
 async function modePrepareScreen(leaveApp = '') {
   const out = { runnerHealthy: true, bannerFound: false, swipes: 0, cleared: null, text: null };
   const clearBanner = async () => {
@@ -674,15 +675,25 @@ async function modePrepareScreen(leaveApp = '') {
     // started from the phone). Its screen is a conversation ABOUT this task,
     // with buttons of its own: an agent that starts there reads it as the job
     // (run_mxxxdk5w02, 2026-12-21: fifteen steps tapping the chat's own
-    // controls). So leave it, with one Home press, checked afterwards. Any
-    // other app in front is left alone: the task may be about it.
+    // controls). So leave it with a Home press, checked afterwards. One press
+    // is not always enough: on 2026-12-22 (run_mxybyd6d01) the press was
+    // accepted, the chat app was still in front 1.2 s later and still there
+    // when the agent first looked, six seconds on. Why is not known (the person
+    // was pressing the app's Stop button at about that moment). So a press
+    // that did not take is repeated, up to LEAVE_PRESSES in all, each one
+    // checked; the count is reported, so the record shows when a second press
+    // was what worked. A press is only ever sent while the chat app is seen in
+    // front. Any other app in front is left alone: the task may be about it.
     if (leaveApp) {
       if (!/^[A-Za-z0-9.-]{3,200}$/.test(leaveApp)) throw new Error('--leave-app needs a bundle id');
-      out.leave = { app: leaveApp, inFront: await inFront(leaveApp), left: null };
+      out.leave = { app: leaveApp, inFront: await inFront(leaveApp), left: null, presses: 0 };
       if (out.leave.inFront) {
-        await runnerPost('/pressButton', { button: 'home' });
-        await sleep(1.2);
-        out.leave.left = !(await inFront(leaveApp));
+        while (out.leave.left !== true && out.leave.presses < LEAVE_PRESSES) {
+          await runnerPost('/pressButton', { button: 'home' });
+          out.leave.presses += 1;
+          await sleep(1.2);
+          out.leave.left = !(await inFront(leaveApp));
+        }
         // Leaving the chat mid-reply is what makes its banner drop down.
         await clearBanner();
       }

@@ -121,6 +121,21 @@ await ok('a task the server refused is kept beside the runs: what was asked, in 
   assert.doesNotThrow(() => off.refused({ name: 'run_phone_task', args: {}, start: 0, end: 0, result: { ok: false, error: 'x' } }));
 });
 
+await ok('the trace says how many Home presses it took to leave the chat app, when it took more than one', () => {
+    const line = (leave) => {
+      const { dir, rec } = recorder();
+      rec.start('prepare_screen', { leave_app: leave.app }).end(leave.left === false ? 'ERROR' : 'OK', { result: { runnerHealthy: true, bannerFound: false, leave } });
+      return renderRun(readRun(dir)).find((l) => /prepare_screen/.test(l));
+    };
+    const app = 'com.anthropic.claude';
+    assert.match(line({ app, inFront: true, left: true, presses: 2 }), /left it for the Home screen \(it took 2 Home presses\)/);
+    assert.match(line({ app, inFront: true, left: false, presses: 3 }), /could NOT be left \(3 Home presses\)/);
+    const once = line({ app, inFront: true, left: true, presses: 1 });
+    assert.match(once, /left it for the Home screen$/, 'one press is the ordinary case and needs no remark');
+    assert.match(line({ app, inFront: true, left: true }), /left it for the Home screen$/, 'a record from before presses were counted must still read');
+    assert.match(line({ app, inFront: false, left: null, presses: 0 }), /was not in front: the screen was left as it was$/);
+  });
+
 await ok('a call from the chat is filed with its real duration, and a refusal is marked as one', () => {
   const { dir, records, run, clock } = recorder();
   records.toolCall({ runId: run.id, name: 'get_run_status', args: { run_id: run.id }, caller: { platform: 'claude', linkId: 'l1', rpcId: 41, userAgent: 'Claude-User', progressToken: true }, start: clock.t, end: clock.t + 10000, result: { ok: true, run_id: run.id, status: 'running', step: 3, last_action: 'Tapping "Save"' } });
