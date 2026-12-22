@@ -66,13 +66,7 @@
       {
         "call": "run_phone_task",
         "args": {
-          "task": "In the Lyft app, get the price of a ride from home to work right now.",
-          "context": "Work is 1200 Pine Street, Suite 400. I want the cheapest option.",
-          "done_when": "The ride options and their prices are on screen.",
-          "must_not": [
-            "Do not request or confirm the ride"
-          ],
-          "report_back": "The price of the cheapest option, and its name."
+          "task": "In the Lyft app, check what a ride from home to work (1200 Pine Street, Suite 400) costs right now. I want the cheapest option. Do not request or confirm the ride. Report the cheapest option's name and price."
         }
       },
       {

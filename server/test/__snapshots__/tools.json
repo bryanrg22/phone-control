@@ -18,13 +18,14 @@
   {
     "name": "run_phone_task",
     "title": "Do something on the user's iPhone",
-    "description": "Performs a task on the user's own iPhone by actually driving the screen — opening apps, tapping, typing, scrolling. Use it when the user asks for something to be DONE on their phone (\"open LinkedIn and finish that game\", \"reply to Sam in Messages\").\nThis starts the task and returns immediately with a run_id; it does NOT wait for the task to finish. After calling it you MUST follow up with get_run_status until the run reaches a final state. Call get_run_status again right away — it waits for progress by itself, so do not pause or sleep in between.\nIf the run comes back with a question, ask the user that question in the chat, in your own words, and send their reply with answer_question.\nOnly one task can run at a time. Describe the whole goal in one clear sentence rather than issuing steps one at a time.",
+    "description": "Performs a task on the user's own iPhone by actually driving the screen — opening apps, tapping, typing, scrolling. Use it when the user asks for something to be DONE on their phone (\"open LinkedIn and finish that game\", \"reply to Sam in Messages\").\nThis starts the task and returns immediately with a run_id; it does NOT wait for the task to finish. After calling it you MUST follow up with get_run_status until the run reaches a final state. Call get_run_status again right away — it waits for progress by itself, so do not pause or sleep in between.\nIf the run comes back with a question, ask the user that question in the chat, in your own words, and send their reply with answer_question.\nOnly one task can run at a time. Give the whole job in one call rather than issuing steps one at a time.\nThe task goes to a separate agent that works on the phone. It has NOT seen this conversation and cannot ask you anything, so whatever it needs must be in `task`.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "task": {
           "type": "string",
-          "description": "What to do, in plain language, as the user would say it. For example: \"open LinkedIn and finish today's puzzle\"."
+          "maxLength": 4000,
+          "description": "The brief for the phone agent, in plain language, written the way you would brief a capable person who has just walked in. Say what to get done as an outcome, not tap by tap: the agent finds its own way through the apps. Include every fact from the conversation it will need (names, dates and times, addresses, amounts, which account or which item, what the user prefers), what must be true at the end, anything it must not do, and what you want reported back. A simple request is one sentence (\"Open LinkedIn and finish today's puzzle\"); one with details is a short paragraph, for example: \"In the Best Buy app, move my Geek Squad appointment (laptop screen repair, Culver City store, currently Thursday at 2 PM) to Saturday, any time between 9 AM and noon. If no such time is free, leave the appointment as it is: do not cancel it. Do not buy anything. Report the new day and time and the confirmation number.\" Up to 4000 characters."
         },
         "max_steps": {
           "type": "integer",

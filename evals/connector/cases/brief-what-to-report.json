@@ -60,13 +60,7 @@
       {
         "call": "run_phone_task",
         "args": {
-          "task": "In Uber Eats, find my most recent order from Sweetgreen.",
-          "context": "none",
-          "done_when": "The order's details are on screen and have been read.",
-          "must_not": [
-            "Do not reorder or place any order"
-          ],
-          "report_back": "The order total and the time it was delivered."
+          "task": "In Uber Eats, find my most recent order from Sweetgreen and read its total and the time it was delivered. Only look: do not reorder or place any order. Report the total and the delivery time."
         }
       },
       {

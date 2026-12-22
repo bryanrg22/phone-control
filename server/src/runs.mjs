@@ -66,6 +66,11 @@ export function matchOption(answer, options) {
   return o;
 }
 
+// A task can be a paragraph. The chat wrote it and asks for status many times
+// a task, so an answer repeats only its start.
+const TASK_ECHO_CHARS = 200;
+const echo = (task) => { const t = String(task ?? ''); return t.length > TASK_ECHO_CHARS ? `${t.slice(0, TASK_ECHO_CHARS - 1).trimEnd()}…` : t; };
+
 export function createRunStore({ now = Date.now, newId = null, keep = 20, onChange = () => {} } = {}) {
   const runs = new Map();          // runId -> run
   let counter = 0;
@@ -83,7 +88,7 @@ export function createRunStore({ now = Date.now, newId = null, keep = 20, onChan
   const view = (run) => run && ({
     run_id: run.id,
     status: run.status,
-    task: run.task,
+    task: echo(run.task),
     step: run.step,
     max_steps: run.maxSteps,
     last_action: run.lastAction,

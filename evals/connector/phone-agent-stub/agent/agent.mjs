@@ -16,8 +16,8 @@
 //       { "infra": "what broke" }                       the phone connection was lost
 //   ] }
 //
-// Every start is appended to <scenario>.calls.jsonl — the task text and the rest
-// of the brief, the model and the provider the server passed on — so a case can check what the assistant asked
+// Every start is appended to <scenario>.calls.jsonl — the task text, model and
+// provider the server passed on — so a case can check what the assistant asked
 // for in code instead of asking a judge.
 
 import { readFileSync, appendFileSync, unlinkSync } from 'node:fs';
@@ -26,7 +26,6 @@ import { join } from 'node:path';
 
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
-const flags = (name) => argv.flatMap((a, i) => (a === name && i + 1 < argv.length ? [argv[i + 1]] : []));
 const task = argv[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The agent's events (agent/protocol.mjs): one JSON object per line.
@@ -36,8 +35,6 @@ const scenario = JSON.parse(readFileSync(scenarioFile, 'utf8'));
 
 appendFileSync(`${scenarioFile}.calls.jsonl`, `${JSON.stringify({
   at: new Date().toISOString(), task, model: flag('--model'), provider: flag('--provider'), maxSteps: Number(flag('--max-steps')),
-  // The rest of the brief, when the server passes one on (agent/cli-args.mjs).
-  context: flag('--context'), doneWhen: flag('--done-when'), mustNot: flags('--must-not'), reportBack: flag('--report-back'),
 })}\n`);
 
 // The runner must really be up: a task only proceeds if automation started.

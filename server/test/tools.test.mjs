@@ -457,6 +457,79 @@ await ok('run_phone_task validates the task before touching anything', async () 
   assert.equal((await api.call('run_phone_task', { task: '   ' }, caller)).error, 'missing_task');
   const long = await api.call('run_phone_task', { task: 'x'.repeat(MAX_TASK_CHARS + 1) }, caller);
   assert.equal(long.error, 'task_too_long');
+  assert.match(long.message, new RegExp(`${MAX_TASK_CHARS + 1} characters; the limit is ${MAX_TASK_CHARS}`));
+  assert.doesNotMatch(long.message, /one sentence/, 'a brief that is too long must not be answered with "say it in one sentence": that is what squeezed the facts out');
+});
+
+// The first call Claude Opus 5.6 made for "move my appointment to Saturday"
+// (evals/connector brief-details-from-earlier-turns, 2026-12-21). It was refused
+// at 500 characters and sent again three seconds later, squeezed.
+const REAL_BRIEF = 'Reschedule my existing Geek Squad appointment (laptop screen repair) at the Best Buy in Culver City, currently Thursday, December 24, 2026 at 2:00 PM, to Saturday, December 26, 2026, at any available time between 9:00 AM and 12:00 noon at the same Culver City store. Use the Best Buy app, or bestbuy.com in the browser if the app isn\'t available. Use the reschedule/change option on the existing appointment, and do not cancel it at any point. If there is no Saturday morning slot in that window, or if rescheduling would require cancelling first, leave the existing appointment exactly as it is and report what you found. Do not buy anything, and do not agree to any charges, plans or memberships. At the end, report the confirmed date, time and store shown on screen.';
+
+await ok('a full brief is accepted whole: the agent is started with every word of it', async () => {
+  let started = null;
+  const { api, caller, store } = fixture({ startRun: ({ run }) => { started = run; } });
+  assert.ok(REAL_BRIEF.length > 500 && REAL_BRIEF.length < MAX_TASK_CHARS, String(REAL_BRIEF.length));
+  const r = await api.call('run_phone_task', { task: REAL_BRIEF }, caller);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(started.task, REAL_BRIEF);
+  assert.equal(store._raw(r.run_id).task, REAL_BRIEF);
+  const edge = fixture();
+  assert.equal((await edge.api.call('run_phone_task', { task: 'y'.repeat(MAX_TASK_CHARS) }, edge.caller)).ok, true, 'exactly the limit must be accepted');
+});
+
+await ok('a long brief is not repeated in full in every answer: its start, marked as cut', async () => {
+  const { api, caller } = fixture();
+  const r = await api.call('run_phone_task', { task: REAL_BRIEF }, caller);
+  assert.ok(r.message.length < 520, `the start answer is ${r.message.length} characters`);
+  assert.match(r.message, /^Started on the phone: "Reschedule my existing Geek Squad appointment .*…"\. /);
+  const s = await api.call('get_run_status', { run_id: r.run_id }, caller);
+  assert.equal(s.task.length, 200);
+  assert.ok(s.task.endsWith('…') && REAL_BRIEF.startsWith(s.task.slice(0, -1)), s.task);
+  const short = fixture();
+  const one = await short.api.call('run_phone_task', { task: 'Open Settings' }, short.caller);
+  assert.equal((await short.api.call('get_run_status', { run_id: one.run_id }, short.caller)).task, 'Open Settings', 'a short task must come back unchanged');
+  const exact = fixture();
+  const two = await exact.api.call('run_phone_task', { task: 'z'.repeat(200) }, exact.caller);
+  assert.equal((await exact.api.call('get_run_status', { run_id: two.run_id }, exact.caller)).task, 'z'.repeat(200));
+});
+
+await ok('the tool tells the chat that the phone agent has not seen the conversation, and what a brief holds', () => {
+  const t = TOOL_DEFINITIONS.find((d) => d.name === 'run_phone_task');
+  assert.match(t.description, /has NOT seen this conversation and cannot ask you anything/);
+  assert.doesNotMatch(t.description, /one clear sentence/);
+  const task = t.inputSchema.properties.task;
+  assert.equal(task.maxLength, MAX_TASK_CHARS);
+  for (const part of [/every fact from the conversation/, /what must be true at the end/, /must not do/, /reported back/, /not tap by tap/]) assert.match(task.description, part);
+  assert.deepEqual(t.inputSchema.required, ['task'], 'a caller that sends only a task must keep working');
+});
+
+await ok('a task the server refuses is put on record with what was asked, and logged without its text', async () => {
+  const refused = []; const filed = []; const logs = [];
+  const mk = (ready = true) => {
+    const store = createRunStore({});
+    const devices = { status: async () => (ready ? { ready: true, state: 'ready', address: '100.64.0.11', udid: 'U', message: 'ready' } : { ready: false, state: 'needs_wake', message: 'The phone is not connected right now.' }) };
+    const records = { of: () => ({ event() {} }), toolCall: (c) => filed.push(c), refused: (c) => refused.push(c) };
+    return createToolApi({ statusWaitMs: 0, store, devices, startRun: () => {}, records, log: (m) => logs.push(m) });
+  };
+  const caller = { uid: ALICE, email: 'a@b.c', platform: 'claude' };
+  const tooLong = 'SECRET-DETAIL '.repeat(400);
+  const api = mk();
+  await api.call('run_phone_task', { task: tooLong }, caller);
+  assert.deepEqual([refused.length, refused[0].result.error, refused[0].args.task, refused[0].caller.uid], [1, 'task_too_long', tooLong, ALICE]);
+  assert.ok(logs.some((l) => l === `run_phone_task refused: task_too_long (task of ${tooLong.trim().length} characters)`), logs.join('\n'));
+  assert.ok(logs.every((l) => !l.includes('SECRET-DETAIL')), 'the refused task\'s text went to the log');
+  await mk(false).call('run_phone_task', { task: 'Open Settings' }, caller);
+  assert.deepEqual([refused.length, refused[1].result.error], [2, 'needs_wake']);
+  await api.call('run_phone_task', { task: '  ' }, caller);
+  assert.deepEqual([refused.length, refused[2].result.error], [3, 'missing_task']);
+  // A task that starts is filed under its run, as before; so is one refused because a task is running.
+  const ok1 = await api.call('run_phone_task', { task: 'Open Settings' }, caller);
+  const busy = await api.call('run_phone_task', { task: 'Open Clock' }, caller);
+  assert.deepEqual([ok1.ok, busy.error, refused.length, filed.map((f) => f.runId)], [true, 'busy', 3, [ok1.run_id, ok1.run_id]]);
+  // Other tools' refusals are not tasks: nothing is added.
+  await api.call('get_run_status', { run_id: 'run_nope' }, caller);
+  assert.equal(refused.length, 3);
 });
 
 await ok('max_steps is clamped, never trusted', async () => {

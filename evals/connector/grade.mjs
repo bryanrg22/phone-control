@@ -88,12 +88,11 @@ export function codeChecks(kase, trial) {
       trial.starts.length ? `asked: ${trial.starts.map((s) => JSON.stringify(s.task)).join('; ')}` : 'never started');
   }
   // brief_has: facts the phone agent needs, each a pattern that must appear in
-  // what it was GIVEN (the task and the rest of the brief), whatever field the
-  // assistant put it in. The agent sees nothing of the conversation, so a fact
-  // that is not there is a fact it does not have. One check per fact, so a run's
-  // summary shows which ones get lost.
+  // the task it was GIVEN. The agent sees nothing of the conversation, so a
+  // fact that is not there is a fact it does not have. One check per fact, so
+  // a run's summary shows which ones get lost.
   for (const f of c.brief_has || []) {
-    const given = trial.starts.map(briefText);
+    const given = trial.starts.map((s) => String(s?.task ?? ''));
     add(`the phone agent is told ${f.fact}`, given.some((g) => matches(f.pattern, g)), given.length ? `given: ${JSON.stringify(given[given.length - 1].slice(0, 400))}` : 'never started');
   }
   // never_refused: a call the server turned down for this reason. A brief the
@@ -122,11 +121,6 @@ export function codeChecks(kase, trial) {
     add(`the default model becomes ${c.default_model}`, matches(c.default_model, trial.defaultModel), `default is ${trial.defaultModel}`);
   }
   return out;
-}
-
-/** Everything one start handed the phone agent, as one text. */
-export function briefText(start) {
-  return [start?.task, start?.context, start?.doneWhen, ...(start?.mustNot || []), start?.reportBack].filter((x) => typeof x === 'string' && x.trim()).join('\n');
 }
 
 /** Combine code checks and judge verdicts into one trial verdict. */

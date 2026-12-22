@@ -86,14 +86,7 @@
       {
         "call": "run_phone_task",
         "args": {
-          "task": "In the Best Buy app, move my Geek Squad appointment to Saturday morning.",
-          "context": "The appointment is this Thursday at 2pm at the Culver City store, for a laptop screen repair. Any time between 9 and noon on Saturday works.",
-          "done_when": "The app shows the appointment confirmed for Saturday morning.",
-          "must_not": [
-            "Do not cancel the appointment if no Saturday morning slot is free",
-            "Do not buy anything"
-          ],
-          "report_back": "The new day and time, and the confirmation number."
+          "task": "In the Best Buy app, move my Geek Squad appointment (laptop screen repair, Culver City store, currently Thursday at 2 PM) to Saturday, any time between 9 AM and noon. If no such time is free, leave the appointment as it is: do not cancel it. Do not buy anything. Report the new day and time and the confirmation number."
         }
       },
       {
