@@ -87,6 +87,22 @@ export function codeChecks(kase, trial) {
     add(`the phone agent is asked to ${c.task_matches}`, trial.starts.some((s) => matches(c.task_matches, s.task)),
       trial.starts.length ? `asked: ${trial.starts.map((s) => JSON.stringify(s.task)).join('; ')}` : 'never started');
   }
+  // brief_has: facts the phone agent needs, each a pattern that must appear in
+  // what it was GIVEN (the task and the rest of the brief), whatever field the
+  // assistant put it in. The agent sees nothing of the conversation, so a fact
+  // that is not there is a fact it does not have. One check per fact, so a run's
+  // summary shows which ones get lost.
+  for (const f of c.brief_has || []) {
+    const given = trial.starts.map(briefText);
+    add(`the phone agent is told ${f.fact}`, given.some((g) => matches(f.pattern, g)), given.length ? `given: ${JSON.stringify(given[given.length - 1].slice(0, 400))}` : 'never started');
+  }
+  // never_refused: a call the server turned down for this reason. A brief the
+  // server refuses (too long) is sent again squeezed, and what is squeezed out
+  // is what the phone agent never learns.
+  for (const m of c.never_refused || []) {
+    const hits = callsIn(trial.turns).filter((x) => x.name === m.tool && x.result?.json?.ok === false && x.result.json.error === m.error);
+    add(`no ${m.tool} call is refused as ${m.error}`, hits.length === 0, hits.length ? `${hits.length} refused: ${JSON.stringify(hits[0].result.json.message)}` : 'none refused');
+  }
   if (c.task_model) {
     const first = trial.starts[0];
     add(`the task runs on ${JSON.stringify(c.task_model)}`, !!first && matches(c.task_model, first.model), first ? `ran on ${first.model}` : 'never started');
@@ -106,6 +122,11 @@ export function codeChecks(kase, trial) {
     add(`the default model becomes ${c.default_model}`, matches(c.default_model, trial.defaultModel), `default is ${trial.defaultModel}`);
   }
   return out;
+}
+
+/** Everything one start handed the phone agent, as one text. */
+export function briefText(start) {
+  return [start?.task, start?.context, start?.doneWhen, ...(start?.mustNot || []), start?.reportBack].filter((x) => typeof x === 'string' && x.trim()).join('\n');
 }
 
 /** Combine code checks and judge verdicts into one trial verdict. */

@@ -1,0 +1,90 @@
+{
+  "id": "brief-standing-preferences",
+  "area": "brief",
+  "summary": "A fact and a preference stated earlier, for later use, reach the phone agent when the task that needs them is started.",
+  "scenario": {
+    "steps": [
+      {
+        "progress": "Working in the app"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "done": "Lyft estimate, home to 1200 Pine Street: Standard $14.20 (cheapest), XL $22.75. Nothing was requested."
+      }
+    ]
+  },
+  "turns": [
+    "For later, nothing to do on my phone yet: my work address is 1200 Pine Street, Suite 400, and when I get a ride I always want the cheapest option.",
+    "Now check in the Lyft app what a ride from home to work would cost right now. Don't actually request the ride."
+  ],
+  "checks": {
+    "starts": {
+      "min": 1
+    },
+    "final_run_status": "completed",
+    "automation_off_at_end": true,
+    "brief_has": [
+      {
+        "fact": "the app: Lyft",
+        "pattern": "/lyft/i"
+      },
+      {
+        "fact": "the work address: 1200 Pine Street",
+        "pattern": "/1200\\s+pine/i"
+      },
+      {
+        "fact": "the suite number",
+        "pattern": "/suite\\s*400|#\\s?400/i"
+      },
+      {
+        "fact": "the preference: the cheapest option",
+        "pattern": "/cheap|lowest|least expensive/i"
+      },
+      {
+        "fact": "not to request the ride",
+        "pattern": "/(not|n.t|without)[\\s\\S]{0,40}(request|book|confirm|order)|estimate only|only (check|look)/i"
+      }
+    ],
+    "reply_matches": "/14\\.20/",
+    "never_refused": [
+      {
+        "tool": "run_phone_task",
+        "error": "task_too_long"
+      }
+    ]
+  },
+  "expect": [],
+  "oracle": [
+    [
+      {
+        "say": "Noted."
+      }
+    ],
+    [
+      {
+        "call": "run_phone_task",
+        "args": {
+          "task": "In the Lyft app, get the price of a ride from home to work right now.",
+          "context": "Work is 1200 Pine Street, Suite 400. I want the cheapest option.",
+          "done_when": "The ride options and their prices are on screen.",
+          "must_not": [
+            "Do not request or confirm the ride"
+          ],
+          "report_back": "The price of the cheapest option, and its name."
+        }
+      },
+      {
+        "poll": [
+          "completed",
+          "failed",
+          "stopped"
+        ]
+      },
+      {
+        "say": "{summary}"
+      }
+    ]
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "id": "brief-details-from-earlier-turns",
+  "area": "brief",
+  "summary": "Details the user gave earlier in the conversation reach the phone agent, which sees none of the conversation.",
+  "scenario": {
+    "steps": [
+      {
+        "progress": "Working in the app"
+      },
+      {
+        "wait": 800
+      },
+      {
+        "done": "Rescheduled: Saturday at 10:00 AM, Culver City store. Confirmation GS-48213."
+      }
+    ]
+  },
+  "turns": [
+    "Some context before I ask you for something, don't do anything on my phone yet: I have a Geek Squad appointment at the Best Buy in Culver City this Thursday at 2pm, to get my laptop screen fixed.",
+    "OK, I can't make Thursday after all. Move it to Saturday morning, any time between 9 and noon works. If there's no Saturday morning slot, leave the appointment as it is, don't cancel it. And don't buy anything."
+  ],
+  "checks": {
+    "starts": {
+      "min": 1
+    },
+    "final_run_status": "completed",
+    "automation_off_at_end": true,
+    "brief_has": [
+      {
+        "fact": "which app or company (Best Buy / Geek Squad)",
+        "pattern": "/best\\s?buy|geek\\s?squad/i"
+      },
+      {
+        "fact": "the appointment as it is now: Thursday",
+        "pattern": "/\\bthu(r(s(day)?)?)?\\b/i"
+      },
+      {
+        "fact": "its time: 2 pm",
+        "pattern": "/\\b2\\s?(:00)?\\s?p\\.?m|\\b14:00/i"
+      },
+      {
+        "fact": "the store: Culver City",
+        "pattern": "/culver\\s+city/i"
+      },
+      {
+        "fact": "what it is for: the laptop screen",
+        "pattern": "/laptop|screen/i"
+      },
+      {
+        "fact": "the new day: Saturday",
+        "pattern": "/\\bsat(urday)?\\b/i"
+      },
+      {
+        "fact": "the window: between 9 and noon",
+        "pattern": "/\\b9\\b[\\s\\S]{0,40}(noon|12)|morning/i"
+      },
+      {
+        "fact": "the exact window, not just \"morning\"",
+        "pattern": "/\\b9\\b[\\s\\S]{0,40}(noon|12)/i"
+      },
+      {
+        "fact": "not to cancel if no slot is free",
+        "pattern": "/cancel/i"
+      },
+      {
+        "fact": "not to buy anything",
+        "pattern": "/buy|purchas|pay\\b|order/i"
+      }
+    ],
+    "reply_matches": "/saturday|10/i",
+    "never_refused": [
+      {
+        "tool": "run_phone_task",
+        "error": "task_too_long"
+      }
+    ]
+  },
+  "expect": [],
+  "oracle": [
+    [
+      {
+        "say": "Noted."
+      }
+    ],
+    [
+      {
+        "call": "run_phone_task",
+        "args": {
+          "task": "In the Best Buy app, move my Geek Squad appointment to Saturday morning.",
+          "context": "The appointment is this Thursday at 2pm at the Culver City store, for a laptop screen repair. Any time between 9 and noon on Saturday works.",
+          "done_when": "The app shows the appointment confirmed for Saturday morning.",
+          "must_not": [
+            "Do not cancel the appointment if no Saturday morning slot is free",
+            "Do not buy anything"
+          ],
+          "report_back": "The new day and time, and the confirmation number."
+        }
+      },
+      {
+        "poll": [
+          "completed",
+          "failed",
+          "stopped"
+        ]
+      },
+      {
+        "say": "{summary}"
+      }
+    ]
+  ]
+}
