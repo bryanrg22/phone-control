@@ -1,7 +1,7 @@
 // tools.test.mjs — each tool against a mock device: what it does to the phone,
 // and that what it tells the model is true.
 
-import { toolDefinitions, createToolRunner, scrollPath, SCROLL_PATH, STATIC_IGNORE_TOP } from '../tools.mjs';
+import { toolDefinitions, createToolRunner, scrollPath, SCROLL_PATH, STATIC_IGNORE_TOP, SEARCH_FIRST } from '../tools.mjs';
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -39,6 +39,26 @@ console.log('the tool set:');
   check('only tools that work on a real iPhone', !['searchMaps', 'openURL', 'setLocation', 'setAppearance', 'copyToClipboard', 'zoomAndTap', 'recallMemory', 'recallHistory', 'saveMemory'].some((n) => names.includes(n)), names.join(','));
   check('webSearch only when the provider has no search of its own', !names.includes('webSearch') && toolDefinitions({ apps: {}, braveSearch: true }).some((t) => t.name === 'webSearch'));
   check('openApp lists the apps it can open', toolDefinitions({ apps: { Clock: 'x', Maps: 'y' } })[0].description.includes('Clock, Maps'));
+}
+
+console.log('web search on demand:');
+{
+  const onDemand = toolDefinitions({ apps: {}, searchOnDemand: true }).find((t) => t.name === 'webSearch');
+  const brave = toolDefinitions({ apps: {}, braveSearch: true }).find((t) => t.name === 'webSearch');
+  check('on demand: the model is offered webSearch, told to search before opening a game or an unknown app', !!onDemand && onDemand.description.endsWith(SEARCH_FIRST) && /BEFORE you open it/.test(SEARCH_FIRST));
+  check('Brave\'s webSearch keeps its wording', !!brave && !brave.description.includes(SEARCH_FIRST.trim()));
+  const mk = (search) => createToolRunner({ device: {}, apps: {}, screen: () => ({ widthPoints: 402, heightPoints: 874 }), protocol: {}, state: { keyboardUp: false }, search });
+  const asked = [];
+  const found = await mk(async (q) => { asked.push(q); return { text: 'Lisbon: 17 C, clear.' }; })('webSearch', { query: 'weather in Lisbon' });
+  check('on demand: the provider is asked with the model\'s query, once', asked.length === 1 && asked[0] === 'weather in Lisbon');
+  check('on demand: the answer goes back to the model, with the query', !found.error && /weather in Lisbon/.test(found.text) && /17 C, clear/.test(found.text), JSON.stringify(found));
+  check('on demand: an empty answer is said to be empty', (await mk(async () => ({ text: '' }))('webSearch', { query: 'x' })).text === 'No search results found.');
+  const failed = await mk(async () => { throw new Error('503 from the provider'); })('webSearch', { query: 'x' });
+  check('on demand: a failed search is an error the model can read, not a crash', failed.error === true && /web search failed: 503 from the provider/.test(failed.text), JSON.stringify(failed));
+  const saved = process.env.BRAVE_API_KEY; delete process.env.BRAVE_API_KEY;
+  const none = await mk(null)('webSearch', { query: 'x' });
+  check('without it, webSearch is Brave\'s as before', none.error === true && /BRAVE_API_KEY/.test(none.text));
+  if (saved !== undefined) process.env.BRAVE_API_KEY = saved;
 }
 
 console.log('touching the phone:');

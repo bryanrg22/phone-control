@@ -383,6 +383,63 @@ console.log('the agent process with --provider hybrid:');
   rmSync(tmp, { recursive: true, force: true });
   await new Promise((r) => api.close(r)); await runner.close();
 }
+// ── the agent process end to end: --web-search on-demand against built-in ──
+console.log('the agent process with --web-search:');
+{
+  const SEARCH_ANSWER = 'Zip: draw one path through the numbers in order.';
+  async function run(extra) {
+    const runner = await startFakeRunner({ screen: alarmScreen });
+    const requests = [];
+    const api = createServer((req, res) => {
+      let b = ''; req.on('data', (c) => { b += c; });
+      req.on('end', () => {
+        const body = JSON.parse(b || '{}');
+        requests.push({ path: req.url, body });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        const usage = { input_tokens: 100, output_tokens: 10 };
+        const onlySearch = body.tools?.length === 1 && body.tools[0].type === 'web_search';
+        const answered = JSON.stringify(body.input).includes('function_call_output');
+        const offered = (body.tools || []).some((t) => t.name === 'webSearch');
+        if (onlySearch) res.end(JSON.stringify({ id: 'r', model: 'gpt-6-luna', status: 'completed', output: [{ type: 'web_search_call', id: 'ws' }, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: SEARCH_ANSWER }] }], usage }));
+        else if (offered && !answered) res.end(JSON.stringify({ id: 'r', model: 'gpt-6-luna', status: 'completed', output: [{ type: 'function_call', call_id: 'c1', name: 'webSearch', arguments: JSON.stringify({ query: 'how to play Zip' }) }], usage }));
+        else res.end(JSON.stringify({ id: 'r', model: 'gpt-6-luna', status: 'completed', output: [{ type: 'function_call', call_id: 'c2', name: 'taskComplete', arguments: JSON.stringify({ summary: 'Done.' }) }], usage }));
+      });
+    });
+    await new Promise((r) => api.listen(0, '127.0.0.1', r));
+    const tmp = mkdtempSync(join(tmpdir(), 'search-agent-'));
+    const traceDir = join(tmp, 'trace');
+    const args = [join(HERE, '..', 'agent.mjs'), TASK, '--provider', 'openai', '--model', 'gpt-6-luna', '--driver-host', '127.0.0.1', '--driver-port', String(runner.port), '--max-steps', '6', '--trace-dir', traceDir, ...extra];
+    const events = []; const parser = createAgentOutputParser((e) => events.push(e)); let output = '';
+    const code = await new Promise((resolve) => {
+      const child = spawn(process.execPath, args, { env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: tmp, TMPDIR: tmp, PHONE_CONTROL_STATE_DIR: tmp, OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: `http://127.0.0.1:${api.address().port}/v1` } });
+      const feed = (c) => { output += c; parser.feed(c); };
+      child.stdout.on('data', feed); child.stderr.on('data', feed);
+      const t = setTimeout(() => child.kill('SIGKILL'), 60000);
+      child.on('close', (c) => { clearTimeout(t); resolve(c); });
+    });
+    parser.end();
+    const manifest = existsSync(join(traceDir, 'manifest.json')) ? JSON.parse(readFileSync(join(traceDir, 'manifest.json'), 'utf8')) : null;
+    const trace = existsSync(join(traceDir, 'trace.jsonl')) ? readFileSync(join(traceDir, 'trace.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+    rmSync(tmp, { recursive: true, force: true });
+    await new Promise((r) => api.close(r)); await runner.close();
+    return { code, events, requests, manifest, trace, output };
+  }
+  const od = await run(['--web-search', 'on-demand']);
+  const [first, search, after] = od.requests.map((r) => r.body);
+  check('on demand: the task finishes', od.code === 0 && od.events.some((e) => e.type === 'done' && e.summary === 'Done.'), `exit ${od.code}\n${od.output.slice(-600)}`);
+  check('on demand: the model\'s own requests carry our small tool and not the provider\'s search', !!first && !first.tools.some((t) => t.type === 'web_search') && first.tools.some((t) => t.name === 'webSearch' && /BEFORE you open it/.test(t.description)) && !after.tools.some((t) => t.type === 'web_search'), JSON.stringify(first?.tools?.map((t) => t.name || t.type)));
+  check('on demand: the prompt names the tool the model has', /use webSearch /.test(first?.instructions || '') && !/use web_search /.test(first?.instructions || ''));
+  check('on demand: the search is one request of its own, with the model\'s query', od.requests.length === 3 && search.tools.length === 1 && search.tools[0].type === 'web_search' && search.input === 'how to play Zip', `${od.requests.length} requests`);
+  check('on demand: the answer reaches the model on its next request', JSON.stringify(after.input).includes(SEARCH_ANSWER));
+  check('on demand: the task\'s record says which way search was offered', od.manifest?.settings.web_search_mode === 'on-demand', JSON.stringify(od.manifest?.settings.web_search_mode));
+  const chats = od.trace.filter((r) => r.record === 'span' && r.name.startsWith('chat '));
+  const tool = od.trace.find((r) => r.record === 'span' && r.name === 'execute_tool webSearch');
+  check('on demand: the search is in the record as a model request of its own, with its tokens, beside the tool call', chats.length === 3 && chats.every((c) => c.attributes['gen_ai.usage.input_tokens'] === 100) && !!tool && tool.status === 'OK' && od.manifest?.totals?.model_calls === 3, `${chats.length} chat spans, totals ${JSON.stringify(od.manifest?.totals?.model_calls)}`);
+  const bi = await run([]);
+  check('without the option nothing changes: the provider\'s search rides on the request, and there is no webSearch tool', bi.code === 0 && bi.requests.length === 1 && bi.requests[0].body.tools.some((t) => t.type === 'web_search') && !bi.requests[0].body.tools.some((t) => t.name === 'webSearch') && /use web_search /.test(bi.requests[0].body.instructions) && bi.manifest?.settings.web_search_mode === 'built-in', `${bi.requests.length} requests, ${bi.manifest?.settings.web_search_mode}`);
+  const off = await run(['--web-search', 'on-demand', '--no-web-search']);
+  check('--no-web-search wins over it: no search of either kind', off.code === 0 && !off.requests[0].body.tools.some((t) => t.type === 'web_search' || t.name === 'webSearch') && off.manifest?.settings.web_search_mode === 'off', JSON.stringify(off.manifest?.settings.web_search_mode));
+}
 console.log('the agent process with --escalation-mode sticky:');
 {
   const runner = await startFakeRunner({ screen: alarmScreen });

@@ -60,7 +60,7 @@ import { createVersionInfo, toolsFingerprint } from './version.mjs';
 import { createTaskRunner } from './task-runner.mjs';
 import { createPhoneApps } from './phone-apps.mjs';
 import { createPrefs } from './prefs.mjs';
-import { providerKeyPresent } from './models.mjs';
+import { providerKeyPresent, webSearchArgs } from './models.mjs';
 import { loadDevices } from './devices.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -610,7 +610,7 @@ export function buildProductionApp(env = process.env) {
     driverPort: Number(env.CONNECTOR_RUNNER_PORT || 22087),
     provider: model.provider,
     model: model.agentModel || model.id,
-    extraArgs: model.agentArgs || [],
+    extraArgs: [...(model.agentArgs || []), ...webSearchArgs(env)],
     askUserTimeoutSec: Number(env.CONNECTOR_ASKUSER_TIMEOUT || 300),
     // Every step into the journal (journalctl -u phone-control), so a run can
     // be explained afterwards: which model chose what, and how long each step

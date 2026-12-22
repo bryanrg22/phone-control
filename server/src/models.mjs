@@ -99,6 +99,16 @@ export const PROVIDER_KEY_ENV = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPI
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
 
 /**
+ * Agent arguments for how web search is offered. CONNECTOR_WEB_SEARCH=on-demand keeps OpenAI's built-in
+ * search tool off every request (it costs about 4,300 tokens each) and asks it only when the model calls
+ * our small webSearch tool. Any other value, or none, leaves the agent's default (built-in). The agent
+ * ignores the option for providers it does not apply to.
+ */
+export function webSearchArgs(env = process.env) {
+  return String(env.CONNECTOR_WEB_SEARCH || '').trim().toLowerCase() === 'on-demand' ? ['--web-search', 'on-demand'] : [];
+}
+
+/**
  * Accepts an exact id ("gpt-6-luna") or how a person says it ("Luna", "GPT 6
  * Luna", "sonnet"). Returns { id, provider, label, agentModel, agentArgs, keys }
  * or null: agentModel is the agent's --model (the id, except for a hybrid),

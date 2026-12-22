@@ -162,6 +162,9 @@ console.log('reasoning effort and web search switches:');
   check('OpenAI: --effort becomes reasoning.effort', seen?.reasoning?.effort === 'high', JSON.stringify(seen?.reasoning));
   await createOpenAI({ model: 'gpt-6.2-sol', apiKey: 'k', nativeWebSearch: false }).complete({ messages: CONVO, tools });
   check('OpenAI: no web search tool when switched off', !seen.tools.some((t) => t.type === 'web_search'));
+  const found = await createOpenAI({ model: 'gpt-6.2-sol', apiKey: 'k', nativeWebSearch: false }).search('weather in Lisbon');
+  check('OpenAI search on its own: the search tool and nothing else, and it must be used', seen.tools.length === 1 && seen.tools[0].type === 'web_search' && seen.tool_choice === 'required' && seen.input === 'weather in Lisbon' && seen.store === false, JSON.stringify({ tools: seen.tools, tool_choice: seen.tool_choice, input: seen.input }));
+  check('OpenAI search on its own: the answer is the reply\'s text, with its token counts', found.text === 'ok' && found.searched === false && typeof found.result.usage.input_tokens === 'number' && found.result.raw.request.tools[0].type === 'web_search', JSON.stringify(found));
   delete process.env.ANTHROPIC_BASE_URL; delete process.env.OPENAI_BASE_URL;
   await srv.close();
 }

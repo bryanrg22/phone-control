@@ -18,7 +18,7 @@ import { createTaskRunner, TASK_LIMITS } from '../src/task-runner.mjs';
 import { NO_RECORD } from '../src/run-record.mjs';
 import { createToolApi, STATUS_WAIT_MS, TOOL_DEFINITIONS } from '../src/tool-api.mjs';
 import { createPrefs } from '../src/prefs.mjs';
-import { resolveModel, modelChoices, retiredNote, MODELS, SUPERSEDED, FALLBACK_DEFAULT_MODEL, providerKeyPresent, missingProviderKey } from '../src/models.mjs';
+import { resolveModel, modelChoices, retiredNote, MODELS, SUPERSEDED, FALLBACK_DEFAULT_MODEL, providerKeyPresent, missingProviderKey, webSearchArgs } from '../src/models.mjs';
 import { buildAgentArgs, startAgentProcess, createLineSplitter, agentLogLine } from '../src/agent-runner.mjs';
 import { parseAgentArgs } from '../../agent/cli-args.mjs';
 
@@ -1524,6 +1524,31 @@ await ok('the tool descriptions list both hybrids and say what "Jev" and "Decisi
   for (const d of [text, a.definitions.find((t) => t.name === 'set_default_model').description]) {
     assert.match(d, /A family name on its own .* means the newest model of that family/);
     assert.match(d, /If the user names an older version of a model listed here, pass that as they said it too: a version this server used to offer runs on the listed model in its place, and the result says so\./);
+  }
+});
+
+await ok('CONNECTOR_WEB_SEARCH=on-demand reaches the agent as --web-search on-demand, and nothing else does', () => {
+  assert.deepEqual(webSearchArgs({}), []);
+  assert.deepEqual(webSearchArgs({ CONNECTOR_WEB_SEARCH: '' }), []);
+  assert.deepEqual(webSearchArgs({ CONNECTOR_WEB_SEARCH: 'built-in' }), []);
+  assert.deepEqual(webSearchArgs({ CONNECTOR_WEB_SEARCH: 'yes' }), []);            // a typo must not break every task
+  assert.deepEqual(webSearchArgs({ CONNECTOR_WEB_SEARCH: ' On-Demand ' }), ['--web-search', 'on-demand']);
+  for (const name of ['Luna', 'Decisions', 'Opus']) {
+    const m = resolveModel(name);
+    const spawned = [];
+    const fakeProc = new EventEmitter(); fakeProc.stdout = new EventEmitter(); fakeProc.stderr = new EventEmitter(); fakeProc.pid = 1;
+    const store = createRunStore({});
+    const run = store.create({ uid: UID, task: 'open Settings', maxSteps: 25 });
+    const { tmpDir } = startAgentProcess({
+      run, store, repoRoot: '/repo', driverHost: '100.1.2.3', provider: m.provider, model: m.agentModel,
+      extraArgs: [...m.agentArgs, ...webSearchArgs({ CONNECTOR_WEB_SEARCH: 'on-demand' })],
+      spawnFn: (cmd, args) => { spawned.push(args); return fakeProc; }, env: {},
+    });
+    rmSync(tmpDir, { recursive: true, force: true });
+    // The agent's own parser accepts what the server sends, for every kind of model.
+    const parsed = parseAgentArgs(spawned[0].slice(1));
+    assert.ok(!parsed.error, parsed.error?.message);
+    assert.equal(parsed.config.webSearchMode, 'on-demand');
   }
 });
 

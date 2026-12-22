@@ -15,10 +15,11 @@ export const VALUE_FLAGS = new Set([
   '--driver-host', '--driver-port', '--simulator',
   '--max-steps', '--askuser-timeout', '--no-progress-abort',
   '--trace-dir', '--run-id', '--effort',
-  '--escalation-threshold', '--escalation-mode',
+  '--escalation-threshold', '--escalation-mode', '--web-search',
 ]);
 export const BOOLEAN_FLAGS = new Set(['--help', '--no-web-search']);
 export const EFFORTS = ['low', 'medium', 'high', 'max'];
+export const WEB_SEARCH_MODES = ['built-in', 'on-demand'];
 const PROVIDERS = [...LLM_PROVIDERS, ...DECISION_PROVIDERS, HYBRID_PROVIDER];
 
 export function parseAgentArgs(argv) {
@@ -83,6 +84,9 @@ export function parseAgentArgs(argv) {
   const escalationMode = flags['--escalation-mode'] || 'step';
   if (!ESCALATION_MODES.includes(escalationMode)) return fail(`--escalation-mode must be one of ${ESCALATION_MODES.join(', ')} (got "${escalationMode}").`);
 
+  const webSearchMode = flags['--web-search'] || 'built-in';
+  if (!WEB_SEARCH_MODES.includes(webSearchMode)) return fail(`--web-search must be one of ${WEB_SEARCH_MODES.join(', ')} (got "${webSearchMode}").`);
+
   const simulator = flags['--simulator'] || null;
   const driverHost = flags['--driver-host'] || (simulator ? '127.0.0.1' : null);
   if (!driverHost) return fail('--driver-host is required: the address of the phone\'s runner (or pass --simulator <udid>).');
@@ -91,7 +95,7 @@ export function parseAgentArgs(argv) {
     help: false, error: null,
     config: {
       task, provider, model, temperature, effort,
-      webSearch: !bools.has('--no-web-search'),
+      webSearch: !bools.has('--no-web-search'), webSearchMode,
       escalationThreshold, escalationMode,
       driverHost, driverPort, simulator,
       maxSteps, askUserTimeoutSec, noProgressAbort,
@@ -117,6 +121,9 @@ Model:
   --temperature T        0-2; only for models that accept it
   --effort E             reasoning effort: low | medium | high | max (default: the provider's default)
   --no-web-search        offer the model no web search (for benchmarks whose apps hold fictional data)
+  --web-search M         built-in (default): the provider's own search tool rides on every request;
+                         on-demand (OpenAI): a small search tool of ours, and the provider's search
+                         is asked only when the model calls it (4,300 fewer tokens a request)
   --escalation-threshold P   hybrid: a decision below this probability goes to the LLM (default 0.5)
   --escalation-mode M    hybrid: step (the LLM takes one step at a time; default) or sticky (it keeps
                          control until it calls handBack or concludes, at most 5 steps in a row)

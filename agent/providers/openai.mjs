@@ -56,6 +56,22 @@ export function fromResponses(data) {
   return message;
 }
 
+/** One Responses API reply in the shape every provider returns. */
+function shape(r, url, body) {
+  const u = r.json.usage || {};
+  return {
+    message: fromResponses(r.json),
+    finishReasons: [r.json.status === 'incomplete' ? (r.json.incomplete_details?.reason || 'incomplete') : r.json.status].filter(Boolean),
+    responseId: r.json.id ?? null,
+    responseModel: r.json.model ?? null,
+    // OpenAI's input_tokens already include the cached part, as OTel GenAI defines it,
+    // and the part written to the cache, which GPT-5.6 and later bill at their own
+    // rate and report as cache_write_tokens (seen in real responses, 2026-12-21).
+    usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read_input_tokens: u.input_tokens_details?.cached_tokens || 0, cache_write_input_tokens: u.input_tokens_details?.cache_write_tokens ?? null, reasoning_output_tokens: u.output_tokens_details?.reasoning_tokens ?? null },
+    raw: { url, request: body, response: r.json, status: r.status, attempts: r.attempts },
+  };
+}
+
 export function createOpenAI({ model, apiKey, nativeWebSearch = true, temperature = null, effort = null, log }) {
   const url = `${base()}/responses`;
   return {
@@ -74,18 +90,22 @@ export function createOpenAI({ model, apiKey, nativeWebSearch = true, temperatur
         tools: defs, tool_choice: 'auto',
       };
       const r = await postJSON(url, { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body, { provider: 'openai', log });
-      const u = r.json.usage || {};
-      return {
-        message: fromResponses(r.json),
-        finishReasons: [r.json.status === 'incomplete' ? (r.json.incomplete_details?.reason || 'incomplete') : r.json.status].filter(Boolean),
-        responseId: r.json.id ?? null,
-        responseModel: r.json.model ?? null,
-        // OpenAI's input_tokens already include the cached part, as OTel GenAI defines it,
-        // and the part written to the cache, which GPT-5.6 and later bill at their own
-        // rate and report as cache_write_tokens (seen in real responses, 2026-12-21).
-        usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_read_input_tokens: u.input_tokens_details?.cached_tokens || 0, cache_write_input_tokens: u.input_tokens_details?.cache_write_tokens ?? null, reasoning_output_tokens: u.output_tokens_details?.reasoning_tokens ?? null },
-        raw: { url, request: body, response: r.json, status: r.status, attempts: r.attempts },
+      return shape(r, url, body);
+    },
+    /**
+     * One web search, asked on its own: the provider's search tool and nothing else.
+     * For --web-search on-demand, where that tool is kept off every other request.
+     * `result` has the shape complete() returns, so the request is recorded and priced like any other.
+     * @returns {Promise<{ text: string, searched: boolean, result: object }>}
+     */
+    async search(query) {
+      const body = {
+        model, store: false, input: String(query), tools: [{ type: 'web_search' }], tool_choice: 'required',
+        instructions: 'Search the web and answer the query in a few short lines of plain facts, naming the sources. No preamble.',
       };
+      const r = await postJSON(url, { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body, { provider: 'openai', log });
+      const result = shape(r, url, body);
+      return { text: result.message.content || '', searched: (r.json.output || []).some((o) => o.type === 'web_search_call'), result };
     },
   };
 }

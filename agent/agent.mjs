@@ -102,7 +102,10 @@ log(`[setup] runner ${device.address} · screen ${screenInfo.widthPoints}x${scre
 const decision = isDecisionProvider(cfg.provider) || !!hybrid;
 const llmSpec = hybrid ? hybrid.llm : (decision ? null : { provider: cfg.provider, model: cfg.model });
 // Web search, for the LLM only: the provider's own for Anthropic and OpenAI, Brave for Gemini; none with --no-web-search.
-const nativeSearch = !!llmSpec && cfg.webSearch && llmSpec.provider !== 'gemini';
+// --web-search on-demand (OpenAI): its built-in tool adds about 4,300 tokens and 0.3-0.5 s to every request,
+// so the model gets a small tool of ours and the built-in one is asked only when that is called.
+const searchOnDemand = !!llmSpec && cfg.webSearch && cfg.webSearchMode === 'on-demand' && llmSpec.provider === 'openai';
+const nativeSearch = !!llmSpec && cfg.webSearch && llmSpec.provider !== 'gemini' && !searchOnDemand;
 const model = hybrid
   ? createDecider({ provider: hybrid.chooser.provider, model: hybrid.chooser.model, apiKey: hybridKeys.chooser, log })
   : decision
@@ -110,12 +113,26 @@ const model = hybrid
     : createModel({ provider: cfg.provider, model: cfg.model, apiKey, temperature: cfg.temperature, effort: cfg.effort, nativeWebSearch: nativeSearch, log });
 const llmModel = hybrid ? createModel({ provider: hybrid.llm.provider, model: hybrid.llm.model, apiKey: hybridKeys.llm, effort: cfg.effort, nativeWebSearch: nativeSearch, log }) : null;
 const sticky = !!hybrid && cfg.escalationMode === 'sticky';
-const toolDefs = toolDefinitions({ apps, braveSearch: !!llmSpec && cfg.webSearch && llmSpec.provider === 'gemini', handBack: sticky });
+const toolDefs = toolDefinitions({ apps, braveSearch: !!llmSpec && cfg.webSearch && llmSpec.provider === 'gemini', searchOnDemand, handBack: sticky });
 const llmSystem = llmSpec ? systemPrompt({ apps: Object.keys(apps), searchTool: !cfg.webSearch ? null : nativeSearch ? 'web_search' : 'webSearch' }) : null;
 const system = decision && !hybrid ? DECISION_INSTRUCTIONS : llmSystem;
 const context = createContext({ system });
 const state = { keyboardUp: false, screen: () => screenInfo };
-const runTool = createToolRunner({ device, apps, screen: () => state.screen(), protocol, state });
+// One search, as a model request of its own in the task's record: its time and tokens are part of the task.
+async function searchOnce(query) {
+  const m = llmModel || model;
+  const start = Date.now();
+  const call = { step: null, start, provider: m.provider, requestModel: m.model, messages: [{ role: 'user', content: String(query) }], tools: [{ type: 'web_search' }] };
+  try {
+    const r = await m.search(query);
+    recorder.modelCall({ ...call, end: Date.now(), result: r.result });
+    return r;
+  } catch (e) {
+    recorder.modelCall({ ...call, end: Date.now(), error: e });
+    throw e;
+  }
+}
+const runTool = createToolRunner({ device, apps, screen: () => state.screen(), protocol, state, search: searchOnDemand ? searchOnce : null });
 
 // ─── the record ───
 const commit = commitOf(REPO);
@@ -127,7 +144,7 @@ const recorder = createRecorder({
     task: cfg.task, run_id: cfg.runId, provider: cfg.provider, model: cfg.model,
     agent: { release: releaseOf(REPO), commit: commit.commit, dirty: commit.dirty },
     settings: {
-      mode: hybrid ? 'hybrid' : (decision ? 'decision' : 'llm'), max_steps: cfg.maxSteps, askuser_timeout_s: cfg.askUserTimeoutSec, no_progress_abort: cfg.noProgressAbort, temperature: cfg.temperature, reasoning: cfg.effort ?? 'provider default', web_search: cfg.webSearch, image_width: 768,
+      mode: hybrid ? 'hybrid' : (decision ? 'decision' : 'llm'), max_steps: cfg.maxSteps, askuser_timeout_s: cfg.askUserTimeoutSec, no_progress_abort: cfg.noProgressAbort, temperature: cfg.temperature, reasoning: cfg.effort ?? 'provider default', web_search: cfg.webSearch, web_search_mode: !llmSpec || !cfg.webSearch ? 'off' : searchOnDemand ? 'on-demand' : nativeSearch ? 'built-in' : 'brave', image_width: 768,
       // The decision APIs are previews whose formats may change: what was used is recorded.
       ...(decision ? { decision: { ...model.api, screenshot_sent: false, instructions_sha256: sha(DECISION_INSTRUCTIONS) } } : {}),
       ...(hybrid ? { hybrid: { chooser: hybrid.chooser, llm: hybrid.llm, escalation_threshold: cfg.escalationThreshold, escalation_mode: cfg.escalationMode, ...(sticky ? { sticky_max: STICKY_MAX } : {}), escalation: 'conclusion, free_text, irreversible (a tap that pays, orders, deletes or sends; an LLM tap that pays, orders or deletes is held until the user confirms), low_confidence (below the threshold), stuck (3 unchanged screens), final' } } : {}),
