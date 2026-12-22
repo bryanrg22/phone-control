@@ -49,7 +49,7 @@ A model can be used only if its provider's API key is in `/etc/phone-control/key
 
 - Say *stop* in the chat.
 - Or hold both volume buttons on the phone until the banner goes away.
-- Press Stop in the app: the app tells the server, and the task ends about 3 seconds later.
+- Press Stop in the app: the phone holds still at once when the app tells the server, and within about 5 seconds when it cannot (it only can while a status check is waiting). The task ends 3 seconds after the app's notice, or after 30 seconds of silence.
 - If the chat simply stops following the task (you close it, or the app goes away without saying so), the server ends the task within about 15 seconds if a status check was cut off, and otherwise after 30 seconds of silence.
 - After a stop on the phone, the Claude app comes back to the front and the chat is told the task was stopped there, and at which step.
 

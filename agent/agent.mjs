@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseAgentArgs, helpText } from './cli-args.mjs';
 import { createProtocol } from './protocol.mjs';
-import { createDevice, installedApps, keyboardCandidates } from './device.mjs';
+import { HOLD_ABANDONED, createDevice, installedApps, keyboardCandidates } from './device.mjs';
 import { createModel, createDecider, isDecisionProvider, parseHybridModel, HYBRID_PROVIDER, KEY_ENV } from './providers/index.mjs';
 import { toolDefinitions, createToolRunner } from './tools.mjs';
 import { systemPrompt } from './prompt.mjs';
@@ -55,7 +55,19 @@ const { apps, source: appsSource, fromPhone } = await installedApps({ simulatorU
 // Requests to the phone made before the record exists are held, then filed with it.
 let deviceCallSink = null;
 const earlyDeviceCalls = [];
-const device = createDevice({ host: cfg.driverHost, port: cfg.driverPort, knownApps: fromPhone ? keyboardCandidates(apps, cfg.task) : Object.values(apps), onCall: (c) => (deviceCallSink ? deviceCallSink(c) : earlyDeviceCalls.push(c)) });
+const device = createDevice({
+  // The server names a file; while it exists the agent keeps the phone still (see createDevice).
+  holdFile: process.env.AGENT_HOLD_FILE || null,
+  ...(Number(process.env.AGENT_HOLD_MAX_MS) > 0 ? { holdMaxMs: Number(process.env.AGENT_HOLD_MAX_MS) } : {}),
+  onHold: (what, ms) => {
+    if (what === 'held') return log('[hold] nobody is following the task in the chat: keeping the phone still');
+    if (what === 'released') return log(`[hold] released after ${(ms / 1000).toFixed(1)} s`);
+    // Held for far longer than the server lets a task go unfollowed: the server is gone. End here, with the phone as it is.
+    log(`[hold] nobody came back in ${Math.round(ms / 60000)} min: ending`);
+    finish({ status: 'stopped', reason: HOLD_ABANDONED });
+    process.exit(EXIT.stopped);
+  },
+  host: cfg.driverHost, port: cfg.driverPort, knownApps: fromPhone ? keyboardCandidates(apps, cfg.task) : Object.values(apps), onCall: (c) => (deviceCallSink ? deviceCallSink(c) : earlyDeviceCalls.push(c)) });
 let screenInfo;
 try { screenInfo = await device.info(); } catch (e) {
   emit('infra', { detail: `the runner on the phone is not answering at ${device.address}: ${e.message}` });

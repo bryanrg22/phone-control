@@ -264,6 +264,8 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
   for (let step = 1; step <= maxSteps; step++) {
     emit('step', { step, total: maxSteps, elapsed: ((Date.now() - t0) / 1000).toFixed(1) });
     log(`\n--- Step ${step}/${maxSteps} ---`);
+    // Held (nobody is listening in the chat): wait here, so the next choice is made on the screen as it is when the hold ends.
+    await device.waitWhileHeld?.();
     const final = step === maxSteps;
 
     // Hybrid: the final step is the LLM's, as the LLM loop's final step is (it must conclude).

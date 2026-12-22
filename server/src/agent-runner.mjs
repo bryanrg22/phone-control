@@ -211,7 +211,7 @@ export function startAgentProcess({
     cwd: repoRoot,
     // TMPDIR is the isolation seam (see header): each run answers questions
     // through a file in its own private directory.
-    env: { ...env, TMPDIR: tmpDir, ...(traceparent ? { TRACEPARENT: traceparent } : {}), ...(phoneApps ? { AGENT_PHONE_APPS: JSON.stringify(phoneApps) } : {}) },
+    env: { ...env, TMPDIR: tmpDir, AGENT_HOLD_FILE: join(tmpDir, 'agent-hold'), ...(traceparent ? { TRACEPARENT: traceparent } : {}), ...(phoneApps ? { AGENT_PHONE_APPS: JSON.stringify(phoneApps) } : {}) },
   });
   if (span) record.event('agent.spawned', { pid: proc.pid ?? null }, { parent: span.id });
 
@@ -273,6 +273,13 @@ export function startAgentProcess({
     raw.answerSink = (choice) => {
       writeFileSync(join(tmpDir, 'agent-user-response.json'), JSON.stringify({ choice }), { mode: 0o600 });
     };
+    // How "keep the phone still" reaches the agent: a file it looks for before
+    // every action and at the top of every step. Gone again, it carries on.
+    raw.holdSink = (on) => {
+      if (on) writeFileSync(join(tmpDir, 'agent-hold'), '', { mode: 0o600 });
+      else rmSync(join(tmpDir, 'agent-hold'), { force: true });
+    };
+    if (raw.held) raw.holdSink(true);   // held before the agent existed (Stop pressed while automation was starting)
   }
 
   return { proc, tmpDir };

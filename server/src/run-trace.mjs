@@ -306,6 +306,8 @@ function describe(e, payloads) {
   if (e.name === 'run.status') return [`status  ${a.from} → ${a.to}`, short(a.summary ?? a.question ?? '', n)];
   if (e.name === 'bring_up.reading') return [`server  phone is "${a.state}"`, short(a.message, n)];
   if (e.name === 'abandoned') return [a.chat_cancelled ? 'STOPPED from the chat' : 'STOPPED nobody listening', `${a.why} (${a.chat_cancelled ? `${fmtMs(a.ms_since_chat_cancelled ?? 0)} after the chat's notice; ` : ''}${Math.round((a.ms_since_last_status_check ?? 0) / 1000)} s since the last status check)`];
+  if (e.name === 'held') return ['HELD    the phone is kept still', `${a.why}${a.agent_running ? '' : ' (the agent had not started yet)'}`];
+  if (e.name === 'released') return ['RELEASED the agent carries on', `a status check arrived after ${fmtMs(a.held_ms ?? 0)}`];
   if (e.name === 'chat.cancelled') return ['chat    STOP: the chat cancelled a call', `request ${a.request_id ?? '?'}${a.reason ? ` "${short(a.reason, 60)}"` : ''}; ${a.call_in_flight ? `${a.call_in_flight} was waiting` : 'no call was waiting'}; task ${a.run_status} at step ${a.step ?? 0}`];
   if (e.name === 'prepare_screen' && e.type === 'span') {
     const p = a.result || {};

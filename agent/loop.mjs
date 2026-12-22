@@ -65,6 +65,8 @@ export async function runLoop({ task, maxSteps, model, device, runTool, toolDefs
   for (let step = 1; step <= maxSteps; step++) {
     emit('step', { step, total: maxSteps, elapsed: ((Date.now() - t0) / 1000).toFixed(1) });
     log(`\n--- Step ${step}/${maxSteps} ---`);
+    // Held (nobody is listening in the chat): wait here, so the next choice is made on the screen as it is when the hold ends.
+    await device.waitWhileHeld?.();
     const repeat = stuck.assess();
     if (repeat.nudge) context.say(repeat.nudge);
     context.history(history);

@@ -10,11 +10,12 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRunStore } from '../src/runs.mjs';
 import { createTaskRunner, TASK_LIMITS } from '../src/task-runner.mjs';
+import { NO_RECORD } from '../src/run-record.mjs';
 import { createToolApi } from '../src/tool-api.mjs';
 import { createPrefs } from '../src/prefs.mjs';
 import { resolveModel, modelChoices, retiredNote, MODELS, SUPERSEDED, FALLBACK_DEFAULT_MODEL, providerKeyPresent, missingProviderKey } from '../src/models.mjs';
@@ -435,6 +436,158 @@ await ok('a cancel while a status check is still waiting does not stop the task:
   assert.equal(store._raw(run.id).status, 'stopped');
   proc.emit('close', null);
   await settled(done);
+});
+
+// ─── keeping the phone still while nobody is listening ───────────────────────
+// A clock the test sets by hand, an agent that never ends, and a sink that
+// records what the agent was told. Limits far apart so one rule is seen at a time.
+const holdWorld = ({ limits = {}, startAgentLater = false } = {}) => {
+  let t = 1_000_000;
+  const store = createRunStore({ now: () => t });
+  const proc = new EventEmitter(); const killed = []; proc.kill = (sig) => { killed.push(sig); };
+  const told = [];
+  const events = [];
+  let release = null;
+  const gate = startAgentLater ? new Promise((r) => { release = r; }) : null;
+  const run = store.create({ uid: UID, task: 'book the 1:20 slot', meta: { model: LUNA.id } });
+  const runner = createTaskRunner({
+    store, now: () => t, sleep: async () => { await tick(); },
+    devices: { status: async () => ({ ...WHERE, ...READY }), resolve: () => ({ state: 'enrolled', ...WHERE }) },
+    supervisor: { inspect: async () => ({ runnerHealthy: true }), screenState: async () => { if (gate) await gate; return { locked: false }; }, prepareScreen: async () => null, launchApp: async () => ({ launched: true }), cancelArm: async () => false, suspend: async () => ({ suspended: true }) },
+    startAgent: () => { const raw = store._raw(run.id); raw.holdSink = (on) => told.push(on); if (raw.held) raw.holdSink(true); return { proc }; },
+    records: { of: () => ({ ...NO_RECORD, event: (name, attrs) => events.push([name, attrs]) }) },
+    limits: { abandonMs: 1e9, dropGraceMs: 1e9, cancelGraceMs: 1e9, ...limits },   // holdAfterMs: the default, on purpose
+  });
+  store.polled(run.id);
+  const done = runner.start({ run, uid: UID, model: LUNA });
+  const settle = async () => { for (let i = 0; i < 200; i++) await tick(); };
+  return { store, run, told, events, killed, done, settle, startAgent: () => release?.(), advance: (ms) => { t += ms; }, raw: () => store._raw(run.id), names: () => events.map((e) => e[0]).filter((n) => n === 'held' || n === 'released') };
+};
+
+await ok('nobody has checked for 5 s: the agent is told to keep the phone still; the next check lets it carry on at once', async () => {
+  const w = holdWorld();
+  await w.settle();
+  w.advance(4900); await w.settle();
+  assert.deepEqual(w.told, [], 'held before the chat had been quiet for long enough');
+  w.advance(200); await w.settle();
+  assert.deepEqual(w.told, [true]);
+  assert.equal(w.raw().held, true);
+  assert.match(w.events.find((e) => e[0] === 'held')[1].why, /has not checked on the task for 5 s/);
+  w.advance(16_000); await w.settle();
+  assert.deepEqual(w.told, [true], 'told twice');
+  assert.equal(w.raw().status === 'stopped', false, 'a hold must not end the task');
+  assert.equal(w.killed.length, 0);
+  // The chat comes back (it was doing something else for 21 s, as in run_mxy7itu104).
+  w.store.polled(w.run.id);
+  assert.deepEqual(w.told, [true, false], 'the agent is let go the moment the check arrives, not at the next look');
+  w.store.checkBegan(w.run.id);
+  await w.settle();
+  assert.deepEqual(w.names(), ['held', 'released']);
+  assert.equal(w.events.find((e) => e[0] === 'released')[1].held_ms, 16_000);
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); await w.settle();
+});
+
+await ok('the default: hold after 5 s of silence, which no healthy chat reaches, and long before the task is ended for it', () => {
+  // Silences between two checks, measured 2026-12-21/22: 1.1-1.4 s in the Claude app, at most 1.9 s over 254 with
+  // Claude Opus 5.6 through the API, 2.2-3.8 s in a desktop session.
+  assert.equal(TASK_LIMITS.holdAfterMs, 5000);
+  assert.ok(TASK_LIMITS.holdAfterMs > 3800 && TASK_LIMITS.holdAfterMs < TASK_LIMITS.abandonMs);
+});
+
+await ok('the agent is started already held when Stop came first: the launcher passes the hold on, and names the file the agent looks for', () => {
+  const fakeProc = new EventEmitter(); fakeProc.stdout = new EventEmitter(); fakeProc.stderr = new EventEmitter(); fakeProc.pid = 1;
+  for (const heldFirst of [true, false]) {
+    const store = createRunStore({});
+    const run = store.create({ uid: UID, task: 'open Settings', maxSteps: 25 });
+    if (heldFirst) assert.equal(store.hold(run.id, true), true);
+    let childEnv = null;
+    const { tmpDir } = startAgentProcess({ run, store, repoRoot: '/repo', driverHost: '100.1.2.3', spawnFn: (cmd, args, opts) => { childEnv = opts.env; return fakeProc; }, env: {} });
+    const file = join(tmpDir, 'agent-hold');
+    assert.equal(childEnv.AGENT_HOLD_FILE, file);
+    assert.equal(existsSync(file), heldFirst, heldFirst ? 'the agent would have started acting' : 'an agent nobody held would have waited for ever');
+    store.hold(run.id, !heldFirst);
+    assert.equal(existsSync(file), !heldFirst);
+    store.polled(run.id);
+    assert.equal(existsSync(file), false, 'a status check did not let the agent go');
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+await ok('a status check that is waiting means someone is listening: no hold, however long it waits', async () => {
+  const w = holdWorld();
+  await w.settle();
+  w.store.polled(w.run.id); w.store.checkBegan(w.run.id);
+  w.advance(60_000); await w.settle();
+  assert.deepEqual(w.told, []);
+  // It ends; the next one follows 1.4 s later, as in the Claude app. Still no hold.
+  w.store.checkEnded(w.run.id);
+  w.advance(1400); await w.settle();
+  w.store.polled(w.run.id); w.store.checkBegan(w.run.id);
+  w.advance(10_000); await w.settle();
+  w.store.checkEnded(w.run.id);
+  w.advance(3800); await w.settle();   // the longest silence seen in a desktop session
+  assert.deepEqual(w.told, [], 'a healthy chat was held');
+  // The silence is counted from when the check stopped waiting, not from when it began.
+  w.advance(1300); await w.settle();
+  assert.deepEqual(w.told, [true]);
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); await w.settle();
+});
+
+await ok('Stop pressed in the chat: the phone is kept still at once, and the task is ended when no check follows', async () => {
+  const w = holdWorld({ limits: { cancelGraceMs: 3000 } });
+  await w.settle();
+  w.store.polled(w.run.id); w.store.checkBegan(w.run.id);
+  w.advance(2000); await w.settle();
+  w.store.clientCancelled(w.run.id);          // the notice arrives while the check is still waiting
+  await w.settle();
+  assert.deepEqual(w.told, [], 'held while the cancelled check had not ended yet');
+  w.store.checkEnded(w.run.id);               // the server ends the cancelled call
+  await w.settle();
+  assert.deepEqual(w.told, [true], 'not held as soon as Stop was known');
+  assert.match(w.events.find((e) => e[0] === 'held')[1].why, /Stop was pressed in the chat/);
+  assert.equal(w.killed.length, 0, 'ended before the grace was over');
+  w.advance(3100); await w.settle();
+  assert.equal(w.raw().status, 'stopped');
+  assert.deepEqual(w.killed, ['SIGTERM']);
+});
+
+await ok('a chat that cancels one call and at once makes another: held for that moment only, and not ended', async () => {
+  const w = holdWorld({ limits: { cancelGraceMs: 3000 } });
+  await w.settle();
+  w.store.polled(w.run.id); w.store.checkBegan(w.run.id);
+  w.store.clientCancelled(w.run.id); w.store.checkEnded(w.run.id);
+  await w.settle();
+  assert.deepEqual(w.told, [true]);
+  w.advance(1200);
+  w.store.polled(w.run.id); w.store.checkBegan(w.run.id);
+  assert.deepEqual(w.told, [true, false]);
+  w.advance(30_000); await w.settle();
+  assert.equal(w.killed.length, 0);
+  assert.notEqual(w.raw().status, 'stopped');
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); await w.settle();
+});
+
+await ok('no hold while the task waits for the user\'s answer, and none once it has ended', async () => {
+  const w = holdWorld();
+  await w.settle();
+  w.store.ask(w.run.id, { question: 'Which Sam?', options: ['Sam Chen', 'Sam Ortiz'] });
+  w.advance(60_000); await w.settle();
+  assert.deepEqual(w.told, [], 'held while it was the person\'s turn');
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); await w.settle();
+  assert.equal(w.store.hold(w.run.id, true), false, 'a finished task was held');
+  assert.deepEqual(w.told, []);
+});
+
+await ok('Stop pressed while automation is still starting: the agent is held from its first moment', async () => {
+  const w = holdWorld({ startAgentLater: true });
+  await w.settle();
+  w.advance(6000); await w.settle();
+  assert.equal(w.raw().held, true);
+  assert.deepEqual(w.told, [], 'no agent yet to tell');
+  assert.equal(w.events.find((e) => e[0] === 'held')[1].agent_running, false);
+  w.startAgent(); await w.settle();
+  assert.deepEqual(w.told, [true], 'the agent started without being told it is held');
+  w.store.finish(w.run.id, { success: true, summary: 'done' }); await w.settle();
 });
 
 await ok('Stop pressed while the task waits for the user\'s answer does not end it', async () => {

@@ -81,6 +81,10 @@ const toolCall = (name, args, id = `call_${Math.random().toString(36).slice(2, 8
 async function hybridRun({ chooser, llm, screen, maxSteps = 10, threshold = 0.5, abortAfter = 8, traceDir = null, sticky = false }) {
   const runner = await startFakeRunner({ screen });
   const device = createDevice({ host: '127.0.0.1', port: runner.port, knownApps: ['com.apple.mobiletimer'] });
+  // Where the loop stops to ask "am I held?": counted with what the phone had been asked by then.
+  const heldChecks = [];
+  const waitWhileHeld = device.waitWhileHeld;
+  device.waitWhileHeld = async () => { heldChecks.push(runner.calls.length); return waitWhileHeld(); };
   const state = { keyboardUp: false, screen: () => SCREEN };
   const logs = [];
   const protocol = { emit: (type, data) => logs.push({ type, ...data }), log: () => {}, ask: async () => null };
@@ -116,20 +120,21 @@ async function hybridRun({ chooser, llm, screen, maxSteps = 10, threshold = 0.5,
   });
   recorder.finish(outcome);
   await runner.close().catch(() => {});   // a test may have dropped it already
-  return { outcome, runner, asked, llmCalls, logs };
+  return { outcome, runner, asked, llmCalls, logs, heldChecks };
 }
 const alarmScreen = (s) => (s.app === 'com.apple.mobiletimer' ? tree(el('Add', { x: 300, y: 80 }), el('Save', { x: 260, y: 80 })) : tree(el('Clock', { x: 40, y: 300 })));
 
 console.log('the hybrid loop:');
 {
   const traceDir = mkdtempSync(join(tmpdir(), 'hybrid-trace-'));
-  const { outcome, asked, llmCalls } = await hybridRun({
+  const { outcome, asked, llmCalls, heldChecks } = await hybridRun({
     chooser: [['open_clock', 0.99], ['done', 0.9]],
     llm: [{ role: 'assistant', content: 'The alarm is set.', tool_calls: [toolCall('taskComplete', { summary: 'Alarm set for 6:45 AM, labelled Gym.' })] }],
     screen: alarmScreen, traceDir,
   });
   check('"done" goes to the LLM, which writes the real summary', outcome.status === 'completed' && outcome.summary === 'Alarm set for 6:45 AM, labelled Gym.' && outcome.steps === 2, JSON.stringify(outcome));
   check('the decision model was asked twice, the LLM once', asked.length === 2 && llmCalls.length === 1);
+  check('at the top of every step, before it looks at the phone again, the loop asks whether it is held', heldChecks.length === outcome.steps && heldChecks[1] > heldChecks[0], JSON.stringify(heldChecks));
   const user = llmCalls[0].messages.filter((m) => m.role === 'user');
   check('the LLM saw the system prompt, the screenshot with the element list, and the handoff', llmCalls[0].messages[0].role === 'system' && user[0].content.some((c) => c.type === 'image_url') && /UI elements on screen/.test(user[0].content.find((c) => c.type === 'text').text) && /A fast decision model has been operating[\s\S]*1\. Open the Clock app[\s\S]*chose "done" \(p=0\.9\)/.test(user[1].content), JSON.stringify(user).slice(0, 600));
   check('the LLM was offered the full tool set, not only the conclusions', llmCalls[0].tools.length > 2 && llmCalls[0].onlyTools === null);
