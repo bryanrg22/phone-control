@@ -181,6 +181,28 @@ await scenario('a screen that never changes stops the run', {
 });
 
 {
+  console.log('a scroll, on a runner that can stop the page and on one that cannot');
+  for (const [name, features] of [['a new runner', ['touchPath', 'staticIgnoreTop']], ['a runner built before', null]]) {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-trace-'));
+    const runner = await startFakeRunner({ screen: () => tree(el('General')), features });
+    const model = await startFakeModel([toolUse('scroll', {}), toolUse('scroll', { direction: 'up' }), toolUse('taskComplete', { summary: 'done' })]);
+    const r = await runAgent({ runner, model, extraArgs: ['--trace-dir', dir] });
+    await runner.close(); await model.close();
+    const paths = runner.callsTo('/touchPath'); const flicks = runner.callsTo('/swipeV2'); const stills = runner.callsTo('/isScreenStatic');
+    if (features) {
+      check(`${name}: both scrolls are finger paths, down then up, and no flick is sent`, r.code === 0 && paths.length === 2 && flicks.length === 0 && paths[0].body.points[0].y > paths[0].body.points.at(-1).y && paths[1].body.points[0].y < paths[1].body.points.at(-1).y && paths[0].body.liftAt === 0.45, JSON.stringify(paths.map((c) => c.body)));
+      check(`${name}: the stillness check leaves the status bar out`, stills.length === 2 && stills.every((c) => c.query === 'ignoreTop=0.08'), stills.map((c) => c.query).join('|'));
+      const spans = readFileSync(join(dir, 'trace.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((t) => /isScreenStatic/.test(t.name || ''));
+      check(`${name}: in the record the request is named by its route, and the query is kept in the address`, spans.length === 2 && spans.every((t) => t.name === 'GET /isScreenStatic' && t.attributes['url.full'].endsWith('/isScreenStatic?ignoreTop=0.08')), JSON.stringify(spans.map((t) => [t.name, t.attributes['url.full']])));
+    } else {
+      check(`${name}: both scrolls are the flick, as before, and the route it does not have is never asked for`, r.code === 0 && paths.length === 0 && flicks.length === 2 && flicks[0].body.startY > flicks[0].body.endY && flicks[1].body.startY < flicks[1].body.endY, JSON.stringify(flicks.map((c) => c.body)));
+      check(`${name}: the stillness check compares the whole screen`, stills.length === 2 && stills.every((c) => c.query === ''), stills.map((c) => c.query).join('|'));
+    }
+    check(`${name}: the model is told which way it scrolled`, /Scrolled down/.test(JSON.stringify(model.requests[1].body.messages)) && /Scrolled up/.test(JSON.stringify(model.requests[2].body.messages)));
+  }
+}
+
+{
   console.log('the record of a run');
   const dir = mkdtempSync(join(tmpdir(), 'agent-trace-'));
   const runner = await startFakeRunner({ screen: () => tree(el('Clock')) });

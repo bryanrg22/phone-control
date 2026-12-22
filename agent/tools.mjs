@@ -28,12 +28,51 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // fade, which moves nothing, into the cap; and a deceleration's last 300 ms,
 // where one answer could be fooled, move a row by 3 pt at most.
 export const STATIC_TIMEOUT_MS = 3000;
-async function untilStatic(device) {
+// Left out of that comparison when the runner can (feature "staticIgnoreTop"):
+// the status bar and the Dynamic Island, 59 pt of 852 on an iPhone 15 Pro. They
+// keep moving while the page does not. During a phone call the Island shows a
+// waveform, two screenshots were never identical, and every scroll waited the
+// whole 3000 ms: 16 scrolls of 16 in run_mxydbp8103 and run_mxydma1w01
+// (2026-12-22), against 0.6-2.4 s in the tasks either side of the call.
+export const STATIC_IGNORE_TOP = 0.08;
+async function untilStatic(device, features = []) {
   if (typeof device.screenStatic !== 'function') return;
+  const ignoreTop = features.includes('staticIgnoreTop') ? STATIC_IGNORE_TOP : 0;
   const end = Date.now() + STATIC_TIMEOUT_MS;
   while (Date.now() < end) {
-    try { if (await device.screenStatic()) return; } catch { return; }
+    try { if (await device.screenStatic(ignoreTop)) return; } catch { return; }
   }
+}
+
+// A scroll that stops where the finger stops (a runner with "touchPath").
+//
+// A list glides on by the speed the finger had as it left the glass. The old
+// scroll is a flick, 40% of the screen in 0.3 s: on an iPhone 15 Pro the page
+// then glides for 2.1 s and ends 71% of a screen further on, 3.0 s in all
+// (2026-12-22). Resting the finger before lifting does not stop the glide: no
+// touch is reported while a finger is still, so the last speed seen is the
+// fast one. What stops it is a last leg that is slow: here 1% of the screen in
+// 0.15 s. The first leg is slow too, 2% in 0.08 s, because a list only starts
+// to follow once the finger has moved about 10 pt, and at full speed it had
+// lost 60 pt by then. Measured on a simulator in a 3,477 pt list: the page
+// moves 559-563 pt for 574 pt of finger and is still at the first ask, 0.9 s
+// in all against 2.8 s for the flick.
+export const SCROLL_PATH = { from: 0.80, to: 0.12, easeIn: 0.02, creep: 0.01, at: [0.08, 0.30, 0.45] };
+/** The finger's path for one scroll, for device.touchPath. down: the finger moves up the screen, and what was below comes into view. */
+export function scrollPath({ widthPoints: W, heightPoints: H }, direction = 'down') {
+  const { from, to, easeIn, creep, at } = SCROLL_PATH;
+  // Scrolling up is the same path mirrored top to bottom: it starts at 20% and ends at 88%.
+  const y = (f) => Math.round(H * (direction === 'up' ? 1 - f : f));
+  const x = Math.round(W / 2);
+  return {
+    points: [
+      { x, y: y(from), at: 0 },
+      { x, y: y(from - easeIn), at: at[0] },
+      { x, y: y(to + creep), at: at[1] },
+      { x, y: y(to), at: at[2] },
+    ],
+    liftAt: at[2],
+  };
 }
 const num = (min, max, description) => ({ type: 'number', minimum: min, maximum: max, ...(description ? { description } : {}) });
 
@@ -59,7 +98,7 @@ function baseTools({ apps, braveSearch }) {
     // The runner's /pressKey takes exactly these keys and 400s on anything else;
     // home and lock are hardware buttons on /pressButton.
     { name: 'pressKey', description: 'Press a keyboard key or hardware button.', parameters: { type: 'object', properties: { key: { type: 'string', enum: ['enter', 'return', 'delete', 'tab', 'space', 'escape', 'home', 'lock'], description: 'Keyboard key (enter/return/delete/tab/space/escape) or hardware button (home/lock)' } }, required: ['key'] } },
-    { name: 'scroll', description: 'Scroll down.', parameters: { type: 'object', properties: {} } },
+    { name: 'scroll', description: 'Scroll the page by about two thirds of a screen: down (the default) to see what is below, up to see what is above.', parameters: { type: 'object', properties: { direction: { type: 'string', enum: ['down', 'up'] } } } },
     { name: 'swipe', description: 'Swipe gesture (quick flick). Coordinates as percentages.', parameters: { type: 'object', properties: { startX: num(0, 100), startY: num(0, 100), endX: num(0, 100), endY: num(0, 100) }, required: ['startX', 'startY', 'endX', 'endY'] } },
     { name: 'drag', description: 'Drag-and-drop: long press to pick up, move slowly to destination, release. Use for moving cards, rearranging items, drag-and-drop games. Coordinates as percentages.', parameters: { type: 'object', properties: { startX: num(0, 100, 'Start X percentage (pick up)'), startY: num(0, 100, 'Start Y percentage (pick up)'), endX: num(0, 100, 'End X percentage (drop)'), endY: num(0, 100, 'End Y percentage (drop)'), holdDuration: { type: 'number', description: 'Seconds to hold before dragging (default 0.5)' }, dragDuration: { type: 'number', description: 'Seconds for the drag movement (default 1.0)' } }, required: ['startX', 'startY', 'endX', 'endY'] } },
     { name: 'hideKeyboard', description: 'Dismiss the keyboard.', parameters: { type: 'object', properties: {} } },
@@ -233,19 +272,28 @@ export function createToolRunner({ device, apps, screen, protocol, state }) {
       return { text: `Pressed ${k}`, changesScreen: true };
     },
 
-    async scroll() {
+    async scroll({ direction = 'down' } = {}) {
+      if (direction !== 'down' && direction !== 'up') return { error: true, text: `ERROR: scroll takes direction "down" or "up", not ${JSON.stringify(direction)}.` };
       const s = screen();
-      const midX = Math.round(s.widthPoints / 2);
-      await device.swipe(midX, Math.round(s.heightPoints * 0.7), midX, Math.round(s.heightPoints * 0.3));
-      await untilStatic(device);
+      const features = Array.isArray(s.features) ? s.features : [];
+      if (features.includes('touchPath') && typeof device.touchPath === 'function') {
+        const { points, liftAt } = scrollPath(s, direction);
+        await device.touchPath(points, liftAt);
+      } else {
+        // A runner without the route: the flick, as before (down 70% to 30%, up 30% to 70%).
+        const midX = Math.round(s.widthPoints / 2);
+        const [from, to] = direction === 'up' ? [0.3, 0.7] : [0.7, 0.3];
+        await device.swipe(midX, Math.round(s.heightPoints * from), midX, Math.round(s.heightPoints * to));
+      }
+      await untilStatic(device, features);
       // No further pause: the screen was just seen to be still (or, after 3 s, is not going to be).
-      return { text: 'Scrolled down', changesScreen: true, settle: false };
+      return { text: `Scrolled ${direction}`, changesScreen: true, settle: false };
     },
 
     async swipe({ startX, startY, endX, endY }) {
       if (![startX, startY, endX, endY].every(pctOK)) return { error: true, text: `ERROR: Coordinates must be percentages 0-100, not pixels. You sent (${startX}, ${startY}) → (${endX}, ${endY}).` };
       await device.swipe(...pt(startX, startY), ...pt(endX, endY));
-      await untilStatic(device);
+      await untilStatic(device, Array.isArray(screen().features) ? screen().features : []);
       return { text: 'Swiped', changesScreen: true, settle: false };
     },
 

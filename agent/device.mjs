@@ -142,8 +142,17 @@ export function createDevice({ host, port, knownApps = [], onCall = null, holdFi
     async pressButton(button) { await act('/pressButton', { button }); },
     // swipeV2 applies the orientation mapping that /touch and /drag apply; v1 does not.
     async swipe(sx, sy, ex, ey, duration = 0.3) { await act('/swipeV2', { startX: sx, startY: sy, endX: ex, endY: ey, duration }); },
-    /** Two screenshots taken back to back are identical: nothing moves (Maestro's isScreenStatic). */
-    async screenStatic() { return (await (await call('GET', '/isScreenStatic')).json()).isScreenStatic === true; },
+    /**
+     * Two screenshots taken back to back are identical: nothing moves (Maestro's isScreenStatic).
+     * ignoreTop: the fraction at the top of the screen left out of the comparison; only a runner
+     * that lists "staticIgnoreTop" among its features (info().features) knows it, others compare the whole screen.
+     */
+    async screenStatic(ignoreTop = 0) { return (await (await call('GET', ignoreTop > 0 ? `/isScreenStatic?ignoreTop=${ignoreTop}` : '/isScreenStatic')).json()).isScreenStatic === true; },
+    /**
+     * One finger along a path: points [{ x, y, at }] in points and seconds; it goes down at the first,
+     * is at each later one at its time, and lifts at liftAt. Only a runner that lists "touchPath" has the route.
+     */
+    async touchPath(points, liftAt) { await act('/touchPath', { points, liftAt }); },
     async drag(sx, sy, ex, ey, holdDuration = 0.5, dragDuration = 1.0) { await act('/drag', { startX: sx, startY: sy, endX: ex, endY: ey, holdDuration, dragDuration }); },
 
     /**

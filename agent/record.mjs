@@ -222,7 +222,7 @@ export function createRecorder({ dir, manifest = {}, parent = null }) {
         totals.device_calls += 1;
         if (error) totals.device_errors += 1;
         span({
-          span_id: hex(8), parent_span_id: rootSpan, name: `${method} ${path}`, kind: 'CLIENT',
+          span_id: hex(8), parent_span_id: rootSpan, name: `${method} ${String(path).split('?')[0]}`, kind: 'CLIENT',   // the route; a query stays in url.full
           start_time: new Date(start).toISOString(), end_time: new Date(end).toISOString(), status: error ? 'ERROR' : 'OK',
           attributes: {
             'http.request.method': method, 'url.full': url, 'server.address': host, 'server.port': port,

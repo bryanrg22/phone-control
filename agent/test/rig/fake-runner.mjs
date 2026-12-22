@@ -24,8 +24,9 @@ export const tree = (...children) => ({ axElement: { ...el('', { x: 0, y: 0, w: 
  * @param {(state) => object} [opts.screen]   the element tree for the current state
  * @param {boolean} [opts.dead]               every route fails (a runner that died)
  * @param {object} [opts.delays]              how long a route takes to answer, in ms: { '/deviceInfo': 150 }
+ * @param {string[]} [opts.features]          what the runner says it can do (deviceInfo.features); none: a runner built before the list existed
  */
-export async function startFakeRunner({ screen = () => tree(el('Home')), dead = false, port = 0, delays = {} } = {}) {
+export async function startFakeRunner({ screen = () => tree(el('Home')), dead = false, port = 0, delays = {}, features = null } = {}) {
   const calls = [];
   const state = { app: 'com.apple.springboard', typed: '', dead };
   const png = await sharp({ create: { width: 402, height: 874, channels: 3, background: { r: 30, g: 30, b: 30 } } }).png().toBuffer();
@@ -37,18 +38,21 @@ export async function startFakeRunner({ screen = () => tree(el('Home')), dead = 
       const path = req.url.split('?')[0];
       let json = null;
       try { json = body ? JSON.parse(body) : null; } catch { /* not JSON */ }
-      calls.push({ method: req.method, path, body: json, at: Date.now() });
+      calls.push({ method: req.method, path, query: req.url.split('?')[1] || '', body: json, at: Date.now() });
       if (state.dead) { res.writeHead(503); res.end('runner gone'); return; }
       const send = (obj) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
       const answer = () => {
       switch (path) {
-        case '/deviceInfo': return send(SCREEN);
+        case '/deviceInfo': return send(features ? { ...SCREEN, features } : SCREEN);
         case '/screenshot': res.writeHead(200, { 'content-type': 'image/png' }); return res.end(png);
         case '/viewHierarchy': return send(screen(state));
         case '/keyboard': return send({ isKeyboardVisible: false });
         case '/launchApp': state.app = json?.bundleId; return send({});
         case '/inputText': state.typed += json?.text || ''; return send({});
         case '/touch': case '/pressKey': case '/pressButton': case '/swipeV2': case '/drag': case '/eraseText': return send({});
+        case '/isScreenStatic': return send({ isScreenStatic: true });
+        // A runner built before the route existed answers 404, as the real one does.
+        case '/touchPath': if (features?.includes('touchPath')) return send({}); res.writeHead(404); return res.end('no route /touchPath');
         default: res.writeHead(404); return res.end(`no route ${path}`);
       }
       };

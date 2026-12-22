@@ -30,6 +30,21 @@ await device.tap(201, 437);
 check('a tap is sent in points', runner.callsTo('/touch')[0].body.x === 201 && runner.callsTo('/touch')[0].body.y === 437);
 await device.swipe(1, 2, 3, 4);
 check('a swipe uses swipeV2 (orientation-aware)', runner.callsTo('/swipeV2').length === 1);
+await device.screenStatic();
+await device.screenStatic(0.08);
+check('the stillness check compares the whole screen unless told what to leave out, and then says so in the query', runner.callsTo('/isScreenStatic').map((c) => c.query).join('|') === '|ignoreTop=0.08', runner.callsTo('/isScreenStatic').map((c) => c.query).join('|'));
+{
+  const able = await startFakeRunner({ features: ['touchPath'] });
+  const d2 = createDevice({ host: '127.0.0.1', port: able.port });
+  const points = [{ x: 201, y: 699, at: 0 }, { x: 201, y: 682, at: 0.08 }, { x: 201, y: 114, at: 0.3 }, { x: 201, y: 105, at: 0.45 }];
+  await d2.touchPath(points, 0.45);
+  check('a finger path is sent whole: every point with its time, and when it lifts', JSON.stringify(able.callsTo('/touchPath')[0]?.body) === JSON.stringify({ points, liftAt: 0.45 }), JSON.stringify(able.callsTo('/touchPath')[0]?.body));
+  check('the runner\'s list of what it can do comes with the screen size', (await d2.info()).features.join() === 'touchPath');
+  await able.close();
+  let refused = null;
+  try { await device.touchPath(points, 0.45); } catch (e) { refused = e.message; }
+  check('a runner without the route refuses it, and the call throws', /touchPath failed \(404\)/.test(refused || ''), refused);
+}
 runner.kill();
 let threw = false;
 try { await device.tap(1, 1); } catch { threw = true; }
@@ -96,7 +111,7 @@ check('display name → bundle ID', apps.Clock === 'com.iosworld.benchmark.clock
     await dh.screenshot(); await dh.hierarchy(); await dh.info();
     check('held: looking at the phone is still allowed', seenH.length === 4, seenH.join());
     for (const [name, go] of [['tap', () => dh.tap(1, 1)], ['swipe', () => dh.swipe(1, 1, 2, 2)], ['type', () => dh.type('x')], ['eraseText', () => dh.eraseText(1)],
-      ['pressKey', () => dh.pressKey('enter')], ['pressButton', () => dh.pressButton('home')], ['launchApp', () => dh.launchApp('com.apple.Preferences')], ['drag', () => dh.drag(1, 1, 2, 2)]]) {
+      ['pressKey', () => dh.pressKey('enter')], ['pressButton', () => dh.pressButton('home')], ['launchApp', () => dh.launchApp('com.apple.Preferences')], ['drag', () => dh.drag(1, 1, 2, 2)], ['touchPath', () => dh.touchPath([{ x: 1, y: 9, at: 0 }, { x: 1, y: 1, at: 0.2 }], 0.2)]]) {
       const before = seenH.length;
       let settled = null;
       const p = go().then(() => { settled = 'sent'; }, (e) => { settled = e.code === 'HELD' ? e.message : `wrong code ${e.code}`; });

@@ -42,6 +42,8 @@ class RouteHandlerFactory {
              return LaunchAppHandler()
         case .drag:
             return DragRouteHandler()
+        case .touchPath:
+            return TouchPathHandler()
         case .hostInfo:
             return HostInfoHandler()
         }

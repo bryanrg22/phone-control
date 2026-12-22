@@ -1,7 +1,7 @@
 // tools.test.mjs — each tool against a mock device: what it does to the phone,
 // and that what it tells the model is true.
 
-import { toolDefinitions, createToolRunner } from '../tools.mjs';
+import { toolDefinitions, createToolRunner, scrollPath, SCROLL_PATH, STATIC_IGNORE_TOP } from '../tools.mjs';
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -124,6 +124,63 @@ console.log('touching the phone:');
   const s = await slow('scroll', {});
   const took = Date.now() - t0;
   check('a screen that never stops (a video): the wait ends at the cap, ~3 s, and the scroll succeeds', !s.error && took >= 2900 && took < 3400, `${took} ms`);
+}
+
+{
+  // A scroll that stops where the finger stops, on a runner that can take a finger's path.
+  const SCREEN = { widthPoints: 393, heightPoints: 852 };
+  const rig = (features, { screen = SCREEN } = {}) => {
+    const sent = [];
+    const device = {
+      swipe: async (...a) => { sent.push(['swipe', ...a]); },
+      touchPath: async (points, liftAt) => { sent.push(['path', points, liftAt]); },
+      screenStatic: async (ignoreTop) => { sent.push(['static?', ignoreTop]); return true; },
+    };
+    return { sent, run: createToolRunner({ device, apps: {}, screen: () => (features ? { ...screen, features } : screen), protocol: {}, state: { keyboardUp: false } }) };
+  };
+  const both = rig(['touchPath', 'staticIgnoreTop']);
+  const down = await both.run('scroll', {});
+  const want = { points: [{ x: 197, y: 682, at: 0 }, { x: 197, y: 665, at: 0.08 }, { x: 197, y: 111, at: 0.3 }, { x: 197, y: 102, at: 0.45 }], liftAt: 0.45 };
+  check('scroll: one finger path, from 80% to 12% of the screen, then the stillness check without the status bar', JSON.stringify(both.sent) === JSON.stringify([['path', want.points, want.liftAt], ['static?', 0.08]]) && down.text === 'Scrolled down' && down.changesScreen && down.settle === false, JSON.stringify(both.sent));
+  both.sent.length = 0;
+  const up = await both.run('scroll', { direction: 'up' });
+  check('scroll up: the same path mirrored, from 20% to 88%', JSON.stringify(both.sent[0]) === JSON.stringify(['path', [{ x: 197, y: 170, at: 0 }, { x: 197, y: 187, at: 0.08 }, { x: 197, y: 741, at: 0.3 }, { x: 197, y: 750, at: 0.45 }], 0.45]) && up.text === 'Scrolled up', JSON.stringify(both.sent[0]));
+  both.sent.length = 0;
+  const odd = await both.run('scroll', { direction: 'left' });
+  check('a direction that is neither is refused, and nothing is sent to the phone', odd.error === true && /"down" or "up"/.test(odd.text) && both.sent.length === 0, JSON.stringify([odd, both.sent]));
+
+  // What makes it stop: the finger leaves the glass slowly. And it must start slowly, or the list loses the first 60 pt.
+  for (const [name, screen] of [['iPhone 15 Pro', SCREEN], ['iPhone 17 Pro Max', { widthPoints: 440, heightPoints: 956 }], ['on its side', { widthPoints: 852, heightPoints: 393 }]]) {
+    for (const direction of ['down', 'up']) {
+      const { points, liftAt } = scrollPath(screen, direction);
+      const speed = (i) => Math.abs(points[i].y - points[i - 1].y) / (points[i].at - points[i - 1].at);
+      const travel = Math.abs(points.at(-1).y - points[0].y) / screen.heightPoints;
+      const oneWay = points.every((q, i) => i === 0 || (direction === 'down' ? q.y < points[i - 1].y : q.y > points[i - 1].y));
+      const onScreen = points.every((q) => q.x === Math.round(screen.widthPoints / 2) && q.y > screen.heightPoints * 0.1 && q.y < screen.heightPoints * 0.9);
+      check(`${name}, ${direction}: the last leg is slow (under 100 pt/s), the first under 300 pt/s, the middle fast; 68% of the screen, one way, clear of both edges`,
+        speed(3) < 100 && speed(1) < 300 && speed(2) > 1000 && Math.abs(travel - 0.68) < 0.01 && oneWay && onScreen && liftAt === points.at(-1).at && points[0].at === 0,
+        `speeds ${[1, 2, 3].map((i) => Math.round(speed(i))).join('/')} pt/s, travel ${travel.toFixed(3)}, ${JSON.stringify(points)}`);
+    }
+  }
+  check('the path\'s numbers are the measured ones', JSON.stringify(SCROLL_PATH) === JSON.stringify({ from: 0.80, to: 0.12, easeIn: 0.02, creep: 0.01, at: [0.08, 0.30, 0.45] }) && STATIC_IGNORE_TOP === 0.08);
+
+  // A runner built before either feature: exactly the old gestures and the old check.
+  const old = rig(null);
+  await old.run('scroll', {});
+  await old.run('scroll', { direction: 'up' });
+  check('a runner that lists no features gets the flick, as before: down 70% to 30%, up 30% to 70%, and the whole-screen check', JSON.stringify(old.sent) === JSON.stringify([['swipe', 197, 596, 197, 256], ['static?', 0], ['swipe', 197, 256, 197, 596], ['static?', 0]]), JSON.stringify(old.sent));
+  const onlyStatic = rig(['staticIgnoreTop']);
+  await onlyStatic.run('scroll', {});
+  await onlyStatic.run('swipe', { startX: 50, startY: 30, endX: 50, endY: 70 });
+  check('each feature is used on its own: with only the status-bar one, the flick, and both scroll and swipe leave the status bar out', JSON.stringify(onlyStatic.sent.map((c) => c[0] === 'swipe' ? 'swipe' : c)) === JSON.stringify(['swipe', ['static?', 0.08], 'swipe', ['static?', 0.08]]), JSON.stringify(onlyStatic.sent));
+  const onlyPath = rig(['touchPath']);
+  await onlyPath.run('scroll', {});
+  check('with only the path one: the path, and the whole-screen check', onlyPath.sent[0][0] === 'path' && JSON.stringify(onlyPath.sent[1]) === JSON.stringify(['static?', 0]), JSON.stringify(onlyPath.sent));
+  both.sent.length = 0;
+  await both.run('swipe', { startX: 50, startY: 30, endX: 50, endY: 70 });
+  check('a swipe the model chose stays a flick (a carousel or a page turn needs the speed)', both.sent[0][0] === 'swipe' && JSON.stringify(both.sent[1]) === JSON.stringify(['static?', 0.08]), JSON.stringify(both.sent));
+  const def = toolDefinitions({ apps: {} }).find((t) => t.name === 'scroll');
+  check('the model is offered a direction, down or up, and need not give one', JSON.stringify(def.parameters.properties.direction.enum) === '["down","up"]' && !def.parameters.required && /down \(the default\)/.test(def.description), JSON.stringify(def));
 }
 
 console.log('telling the truth:');

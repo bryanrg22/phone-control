@@ -11,6 +11,9 @@ This directory is a modified copy of the iOS XCTest runner from [Maestro](https:
 Changes from upstream:
 
 - **Added `/drag`** (`Routes/Handlers/DragRouteHandler.swift`): a press-move-release gesture along a path, for drag and drop and for drawing.
+- **Added `/touchPath`** (`Routes/Handlers/TouchPathHandler.swift`): one finger along a path, with a time for each place: `{ "points": [{ "x", "y", "at" }, …], "liftAt" }`. A swipe leaves a list gliding by the speed the finger had as it lifted; with a path the caller decides that speed, so a scroll can end with a slow last leg and stop where the finger stops. Resting the finger before lifting does not do it (measured: the glide was the same or longer).
+- **`/isScreenStatic` takes `?ignoreTop=<fraction>`** (`Routes/Handlers/ScreenDiffHandler.swift`): the top of the screen, up to half, is left out of the comparison. The status bar and the Dynamic Island keep moving while a page is still (a call's waveform, a timer), and with them counted the screen never tested as still. Without the parameter the whole screen is compared, as upstream does.
+- **`/deviceInfo` lists `features`** (`touchPath`, `staticIgnoreTop`), so a caller can tell what this build can do without guessing from a version. A build from before the list has no such field, and callers treat that as neither.
 - **Added `/hostInfo`** (`Routes/Handlers/HostInfoHandler.swift`): returns the launch environment the session was started with, so a caller can tell which host started it and when.
 - **Signing is set at build time.** The team is empty in the project and the bundle identifiers are built from a `BUNDLE_ID_PREFIX` build setting, so nothing here is tied to one developer account.
 - **Removed** upstream's build scripts, which assume the Maestro repository around them. `build.sh` replaces them.
