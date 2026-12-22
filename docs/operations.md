@@ -131,6 +131,8 @@ From your own machine, `npm run check:deployed -- https://<your address>` compar
 
 A restart does not end a warm tunnel. Do not restart while a task is running.
 
+**After a change to a tool's wording, start a new conversation, or reconnect the connector.** The chat app reads the tool list when it connects and may keep it; the server has no way to tell it the list changed. A conversation can go on working from the old descriptions (seen: a Claude Code session still holding the old wording an hour after a deploy; and three connections of 14 in two days that never asked for the list). The server accepts what either wording produces.
+
 ## Where things are
 
 | Path | Contents |
