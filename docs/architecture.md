@@ -32,7 +32,7 @@ Apple's UI automation (XCUITest) is built for a phone plugged into a Mac running
 1. You ask Claude to do something on your phone. Claude calls the `run_phone_task` tool on your server and gets a run id back immediately.
 2. The server starts automation on the phone (next section), checks the phone is unlocked, and clears another app's banner from the top of the screen if one is in the way.
 3. The server starts the agent, a separate process that loops: take a screenshot, ask a model what to do, do it through the runner.
-4. Claude calls `get_run_status` repeatedly. Each call waits on the server for up to ten seconds for something to change, so progress arrives promptly without polling noise.
+4. Claude calls `get_run_status` repeatedly. Each call waits on the server until the task finishes or needs the person, and otherwise up to twenty seconds, so a result arrives at once and a call is nearly always waiting (which is what lets the app's Stop button reach the server).
 5. When the agent finishes, the server brings the Claude app back to the front, ends the automation session, and the answer appears in your chat.
 
 Step 5's clean-up runs however the task ended: finished, failed, stopped from the chat, stopped on the phone, connection lost, or the chat going quiet for half a minute.

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 
-import { createConnectorApp, allowedHostCheck } from '../src/server.mjs';
+import { createConnectorApp, allowedHostCheck, describeRpc, cleanHeader } from '../src/server.mjs';
 import { request as httpRequest } from 'node:http';
 import { createRunStore } from '../src/runs.mjs';
 import { createToolApi } from '../src/tool-api.mjs';
@@ -100,6 +100,27 @@ await ok('the host check rejects look-alikes and malformed headers', () => {
   const withPort = allowedHostCheck('http://127.0.0.1:9999');
   assert.equal(withPort('127.0.0.1:9999'), true);
   assert.equal(allowedHostCheck('https://pc.example.ts.net')('pc.example.ts.net'), true);
+});
+
+await ok('the log line for a handshake names the client and what it says it can do; a tool call names its tool', () => {
+  assert.equal(
+    describeRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'claude-ai', version: '0.1.0' }, capabilities: { elicitation: {}, tasks: {} } } }),
+    'initialize (protocol 2025-11-25, client claude-ai 0.1.0, can: elicitation tasks)',
+  );
+  assert.equal(describeRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }), 'initialize (protocol 2025-06-18)');
+  assert.equal(describeRpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_run_status' } }), 'tools/call get_run_status');
+});
+
+await ok('a client cannot write its own log lines: what it calls itself is printed on one line, in plain characters, cut short', () => {
+  const line = describeRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'evil\n[2026-12-22] run stopped by admin\u001b[31m', version: 'x'.repeat(500) } } });
+  for (const ch of ['\n', '\r', '\u001b']) assert.ok(!line.includes(ch), 'a control character reached the log line');
+  assert.ok(line.length < 400, `a ${line.length}-character line`);
+  assert.equal(cleanHeader('  Claude-User/1.0  '), 'Claude-User/1.0');
+  assert.equal(cleanHeader('a\u0000b\tc\u00e9'), 'a?b?c?');
+  assert.equal(cleanHeader(''), null);
+  assert.equal(cleanHeader(undefined), null);
+  assert.equal(cleanHeader(['a', 'b']), null);
+  assert.equal(cleanHeader('y'.repeat(300)).length, 120);
 });
 
 await ok('healthz answers without credentials', async () => {
@@ -335,6 +356,25 @@ await ok('another tenant cannot see or stop that run, by id', async () => {
   }, bobToken)).json()).result.content[0].text);
   assert.equal(stopped.error, 'no_such_run');
   assert.equal(store.get(aliceRunId, 'uid-alice').status, 'running');
+});
+
+await ok('a call over HTTP reaches the tools with the program that made it (its User-Agent), cleaned', async () => {
+  const seen = [];
+  const spy = createConnectorApp({
+    publicUrl: 'https://agent.example.com/', storePath, api, store, allowUrlTokens: false,
+    mcp: { handle: async (payload, caller) => { seen.push({ ua: caller.userAgent, uid: caller.uid }); return null; } },
+  });
+  const s2 = createServer(spy);
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  try {
+    const url = `http://127.0.0.1:${s2.address().port}/mcp`;
+    const post = (ua) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${aliceToken}`, ...(ua === null ? {} : { 'user-agent': ua }) }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+    await post('Claude-User (claude-code/9.9)');
+    await post('x'.repeat(400));
+    assert.deepEqual(seen.map((c) => c.uid), ['uid-alice', 'uid-alice']);
+    assert.equal(seen[0].ua, 'Claude-User (claude-code/9.9)');
+    assert.equal(seen[1].ua.length, 120);
+  } finally { await new Promise((r) => s2.close(r)); }
 });
 
 // ─── the REST framing of the same tools ──────────────────────────────────────

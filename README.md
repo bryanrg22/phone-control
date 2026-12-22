@@ -68,7 +68,7 @@ The best everyday uses are still being found. The rule of thumb: **it has to hap
 1. You ask Claude to do something on your phone. Claude calls the `run_phone_task` tool on your server and immediately gets a run id back.
 2. The server starts automation on the phone, checks it is unlocked, and swipes away another app's banner if one covers the top of the screen.
 3. The agent loops: read the screen, decide the next action, do it.
-4. Claude keeps asking how the task is going. Each check waits on the server for up to ten seconds, so progress shows up promptly.
+4. Claude keeps asking how the task is going. Each check waits on the server until the task finishes or needs you (up to twenty seconds), so the result shows up at once.
 5. When the agent is done, the server brings the Claude app back to the front, ends the automation session, and the answer appears in your chat.
 
 <p align="center"><img src="docs/media/task-lifecycle.svg" alt="One task in six steps: you ask Claude; Claude calls your server; the server starts automation; the agent looks, decides and acts; the server sends the answer back; the server stops automation. The Automation Running banner shows only from step 3 to step 6." width="900"></p>

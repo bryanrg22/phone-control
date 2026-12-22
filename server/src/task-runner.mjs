@@ -31,14 +31,24 @@ export const TASK_LIMITS = {
   startPollMs: 3000,
   watchEveryMs: 10000,
   misses: 2,                         // consecutive bad readings before acting: one blip is not a verdict
-  // "Is the chat still following this task?" The assistant checks status
-  // back-to-back (each check waits ~10 s on the server), so silence is rare.
-  // 16–19 s gaps were the norm even when it slept between checks (measured
-  // 2026-10-12); the longest gap in a real run on 2026-10-17 was 13.5 s. Half
-  // a minute of nothing means it has stopped. It was 60 s until a Stop
-  // pressed between two checks (no check cut off, so no dropGraceMs) let an
-  // Instagram task run on for 35 s and finish (run_mvcvrrv701, 2026-10-17).
-  abandonMs: 30 * 1000,
+  // "Is the chat still following this task?" The chat checks status back to
+  // back, and each check waits on the server until the task needs the chat, so
+  // the only silence is the time the chat's model takes to ask again. Measured
+  // 2026-12-21/22: 2.2 s at the median and 3.8 s at most over 78 gaps in real
+  // tasks; and over 5,376 gaps of eight chat models through their APIs, 1.5 s
+  // at the median, 10.7 s at the 99.9th percentile and 13.9 s at most (10.9 s
+  // for a Claude model). None was silent for 15 s. The one longer silence on
+  // record was not a model thinking: a desktop session did other work for 21 s
+  // between two checks (run_mxy7itu104). A chat that does that finds its task
+  // ended and is told why.
+  // The phone has been still since holdAfterMs, so this number decides only how
+  // long "Automation Running" stays on a phone that nobody is driving. It was
+  // 60 s until a Stop pressed between two checks let an Instagram task run on
+  // for 35 s and finish (run_mvcvrrv701, 2026-10-17), then 30 s until the same
+  // kind of press left automation up for 35 s (run_mxybyd6d01, 2026-12-22).
+  // The count starts when the last check stopped waiting, and never runs while
+  // one is waiting: a waiting check IS the chat following the task.
+  abandonMs: 20 * 1000,
   // A status check that was CUT OFF mid-wait (the Stop button) and not followed
   // by another one is a much stronger sign, so it gets a much shorter leash.
   dropGraceMs: 15 * 1000,
@@ -91,7 +101,7 @@ export function createTaskRunner({
     // A status check that is waiting right now means a chat is listening, whatever was cancelled.
     if (r.clientCancelledAt && !r.checksInFlight && t - r.clientCancelledAt >= L.cancelGraceMs) return 'The task was stopped because Stop was pressed in the chat.';
     if (r.clientDroppedAt && t - r.clientDroppedAt >= L.dropGraceMs) return 'The task was stopped because the chat was stopped.';
-    if (t - r.lastPolledAt >= L.abandonMs) return 'The task was stopped because the chat stopped following it.';
+    if (!r.checksInFlight && t - Math.max(r.lastPolledAt || 0, r.lastCheckEndedAt || 0) >= L.abandonMs) return 'The task was stopped because the chat stopped following it.';
     return null;
   }
 
@@ -126,7 +136,7 @@ export function createTaskRunner({
       if (why) {
         log(`run ${run.id}: ${why}`);
         const r = store._raw(run.id);
-        recordOf(run).event('abandoned', { why, ms_since_last_status_check: r ? now() - r.lastPolledAt : null, status_check_cut_off: !!r?.clientDroppedAt, chat_cancelled: !!r?.clientCancelledAt, ms_since_chat_cancelled: r?.clientCancelledAt ? now() - r.clientCancelledAt : null, agent_running: !!getProc() });
+        recordOf(run).event('abandoned', { why, ms_since_last_status_check: r ? now() - Math.max(r.lastPolledAt || 0, r.lastCheckEndedAt || 0) : null, status_check_cut_off: !!r?.clientDroppedAt, chat_cancelled: !!r?.clientCancelledAt, ms_since_chat_cancelled: r?.clientCancelledAt ? now() - r.clientCancelledAt : null, agent_running: !!getProc() });
         store.finish(run.id, { success: false, summary: why, error: 'abandoned by client', status: 'stopped' });
         const proc = getProc();
         if (proc) { try { proc.kill('SIGTERM'); } catch { /* already gone */ } }
