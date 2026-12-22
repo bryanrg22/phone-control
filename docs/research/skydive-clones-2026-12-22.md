@@ -8,8 +8,8 @@ Skydive is OpenAI's live computer use: you speak, and the pointer moves within a
 
 - Freefall's speed figure is real but narrow: it is the time of the model's first line, plus almost nothing. Its test for that figure uses a stand-in model and a simulated app.
 - It drives a Mac. No clone drives an iPhone.
-- On the phone the model is the smaller part of a step. About two thirds of our time goes to the phone itself: waiting for the screen to be still, reading the element tree, and the gestures.
-- So copying its design whole would not help much. Three of its ideas would, and they are listed at the end.
+- On the phone the model is not the only cost. A step the small decision model takes is about 2.6 s, nearly all of it the phone (the gesture, the look, the wait for stillness). A step the bigger model takes adds 2.1 to 2.4 s of model time on top.
+- So copying its design whole would not help much. What would help is listed at the end, with one idea that was tried and did nothing.
 
 ## The three clones
 
@@ -61,17 +61,28 @@ Two recorded tasks on the iPhone 15 Pro, hybrid mode (a decision model, GPT-6 Lu
 | All model time | 22.8 s, 41% | 32.8 s, 36% |
 | All requests to the phone | 36.5 s, 65% | 66.7 s, 73% |
 
-Model and phone add to more than 100% because some phone requests run side by side. In the second task the phone time is, largest first: checking that the screen is still, 80 checks, 18.9 s; reading the element tree, 24 reads, 14.2 s; scroll gestures, 12.9 s; keyboard checks, 6.8 s; swipes, 6.7 s; screenshots, 3.9 s.
+Model and phone add to more than 100% because some phone requests run side by side.
 
-A Mac hands Freefall a frame for free. The phone charges us about 0.8 s for a look (picture and tree) and about 0.75 s to know the screen is still, on every step.
+**One step, by who takes it** (the second task; medians, and the mean phone time per step):
+
+| A step that… | Whole step | Model | Gesture | Waiting for stillness | Element tree |
+|---|---|---|---|---|---|
+| the decision model takes, a scroll (11 steps) | 2.6 s | 0.12 s | 0.99 s | 0.70 s | 0.58 s |
+| the LLM takes, a swipe (7 steps) | 5.7 s | 2.1 s | 0.96 s | 1.52 s | 0.62 s |
+
+Two things in that table are particular to this task and should not be read as the usual cost:
+
+- **The stillness wait was long because the task kept scrolling against the end of the list.** There the page bounces, and the wait was three checks every time (11 of 13). In the middle of a list the new scroll needs one check: a whole scroll measured 1.24 to 1.29 s by hand on the same phone.
+- **The LLM moves lists with `swipe`, the old quick flick, not with `scroll`.** All 14 of its swipes in three recorded tasks were plain up-or-down moves of a list. A flick glides, so the wait after it was 3 to 12 checks (1.5 s on average) where a scroll needs one.
+
+A Mac hands Freefall a frame for free. The phone charges about 0.6 s for a look (the element tree is the slow part; the picture and the screen size are read alongside it) on every step.
 
 ## What would carry over, in the order our numbers suggest
 
-None of these is built or measured. Each is a guess at where time would come back.
-
-1. **Stop waiting for stillness when a change is enough.** We check about three times a step (18.9 s of a 91 s task). Freefall goes on at the first changed frame. iOS animates more than a Mac, so a short check after the first change is still needed; the saving has to be measured on the phone.
-2. **Have the look ready.** The element tree takes about 0.6 s a read and is our largest single cost of looking. It could be fetched while the model is answering the step before, or made lighter in the runner.
-3. **Several actions per LLM reply.** An LLM step costs 2.1 to 2.4 s, and 13 of 25 steps were LLM steps. Letting it write up to a few actions in one reply would remove round trips. The risk is acting on a screen that has moved; Freefall refuses a pixel target when the picture is over 1.5 s old and the area has changed.
+1. **Make the LLM's steps fewer or cheaper.** They cost 2.1 to 2.4 s of model time each and were 13 of 25 steps. Measured on one recorded request (not on whole tasks): without the built-in search tool, with low reasoning effort and on the priority tier, a request took 0.62 to 0.66 s where it took 1.1 to 2.5 s. The first of those three is built (web search on demand); the other two need an accuracy check and a decision about cost. Freefall's way, several actions in one reply, would remove whole round trips; the risk is acting on a screen that has moved.
+2. **The LLM's swipes.** Each costs about 1.5 s more than a scroll. **Tried and did not work:** rewording the `swipe` tool to say "to move a list use scroll, which is faster". Replaying the 14 recorded requests three times each way, the model chose `swipe` 28 times of 42 as sent and 28 of 42 with the new wording. What is left is to make a plain up-or-down `swipe` behave like the new scroll in the tool itself; that changes what a swipe does (no glide) and needs testing on gestures that depend on a flick.
+3. **The look.** The element tree is 0.6 s of every step and nothing else in a look is slower. It could be started while the stillness check runs, or made lighter in the runner.
+4. **Going on at the first screen change**, Freefall's way, has less to give than it first looked: away from the ends of a list we already wait for one check.
 
 Already ours: a decision model through the Decisions API (ours chooses the action in 126 to 148 ms, where Freefall's only checks); the element list on every step (Freefall has it in one mode only); cached prompt tokens.
 
@@ -82,4 +93,4 @@ Not worth copying: commands with no model (our tasks arrive as a written brief f
 - Freefall running. Its install was not allowed in this session, and it would also need Screen Recording and Accessibility granted on the Mac and a model key there.
 - Opensky's source and data. Only its front page and CI were read.
 - Skydive itself: it is closed, and what is known of it here is from the clones' descriptions.
-- Any of the three ideas on the phone.
+- Items 1, 3 and 4 above on the phone. Item 2's rewording was tried by replay only, on Settings screens.
