@@ -52,7 +52,7 @@ import { taskMessage, FINAL_STEP } from '../prompt.mjs';
 import { lostReason } from '../device.mjs';
 import { candidateActions } from './candidates.mjs';
 import { decisionState, INSTRUCTIONS } from './question.mjs';
-import { escalationReason, handoffMessage, DEFAULT_THRESHOLD, STICKY_MAX } from './escalate.mjs';
+import { escalationReason, backAndForth, handoffMessage, DEFAULT_THRESHOLD, STICKY_MAX } from './escalate.mjs';
 import { commitOfCall, commitOfElement, isConsent } from './irreversible.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -157,6 +157,9 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
   let llmSteps = 0;
   let sinceLlm = 0;          // index into history of the first entry after the LLM's last step
   const unchangedStreak = () => { let n = 0; for (let i = history.length - 1; i >= 0 && history[i].changed === false; i--) n++; return n; };
+  // The screen after each step, for backAndForth(). Emptied when the LLM is handed the step
+  // for it, so that the LLM's own steps are not counted against it.
+  let signatures = [];
 
   /** After a step's actions: the conclusion, the device, a fresh look. Returns an outcome, or null to go on. */
   async function afterActions({ step, entry, concluded, deviceFailed, changes, settle, lastResult }) {
@@ -175,6 +178,7 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
       try {
         const stop = await look(step);
         entry.changed = seen.signature !== before;
+        signatures.push(seen.signature);
         if (!entry.changed) entry.result = lastResult;
         if (stop) return { status: 'no_progress', reason: `no progress: ${stop}`, steps: step };
       } catch (e) {
@@ -315,7 +319,9 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     }
     const chosen = candidates.find((c) => c.value === answer.choice);
     const callId = (k) => `choice_${step}_${k}`;
-    const why = llm ? escalationReason({ chosen, probability: answer.probability, unchangedStreak: unchangedStreak(), final: false, threshold }) : null;
+    const oscillating = backAndForth(signatures);
+    const why = llm ? escalationReason({ chosen, probability: answer.probability, unchangedStreak: unchangedStreak(), oscillating, final: false, threshold }) : null;
+    if (why && oscillating) signatures = [];
     if (why?.reason === 'irreversible' && priorOf(chosen.commit.label)) why.detail += `; "${chosen.commit.label}" was already tapped at step ${priorOf(chosen.commit.label).step} in this task`;
     // ── decision-only: a tap that pays, orders or deletes is asked about first ──
     let actions = chosen.actions;

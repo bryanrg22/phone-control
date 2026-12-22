@@ -8,7 +8,7 @@ import { readFileSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { escalationReason, handoffMessage, DEFAULT_THRESHOLD, STUCK_STEPS, STICKY_MAX, ESCALATION_MODES } from '../decision/escalate.mjs';
+import { escalationReason, backAndForth, handoffMessage, DEFAULT_THRESHOLD, STUCK_STEPS, BACK_AND_FORTH_STEPS, STICKY_MAX, ESCALATION_MODES } from '../decision/escalate.mjs';
 import { candidateActions } from '../decision/candidates.mjs';
 import { runDecisionLoop } from '../decision/loop.mjs';
 import { parseHybridModel, HYBRID_PROVIDER } from '../providers/index.mjs';
@@ -43,6 +43,21 @@ console.log('when a step is handed to the LLM:');
   check(`${STUCK_STEPS} unchanged steps are the LLM's`, r({ unchangedStreak: STUCK_STEPS })?.reason === 'stuck' && r({ unchangedStreak: STUCK_STEPS - 1 }) === null);
   check('the final step is the LLM\'s before anything else', r({ final: true, chosen: { value: 'done' } })?.reason === 'final');
   check('a missing probability does not count as low', r({ probability: null }) === null);
+}
+
+// ── the screen going back and forth between two states ──
+{
+  const r = (o) => escalationReason({ chosen: { value: 'scroll_down', description: 'Scroll down' }, probability: 0.9, unchangedStreak: 0, final: false, ...o });
+  check('back and forth: fewer screens than the window is not it', backAndForth(['B', 'U', 'B', 'U']) === false && BACK_AND_FORTH_STEPS === 5);
+  check('back and forth: down, nothing, up, down, nothing (the end of a list)', backAndForth(['B', 'B', 'U', 'B', 'B']) === true);
+  check('back and forth: strict alternation', backAndForth(['A', 'B', 'A', 'B', 'A']) === true);
+  check('back and forth: one change among five is progress, not this', backAndForth(['A', 'A', 'A', 'A', 'B']) === false && backAndForth(['A', 'B', 'B', 'B', 'B']) === false);
+  check('back and forth: one state is the unchanged rule\'s, three states are progress', backAndForth(['A', 'A', 'A', 'A', 'A']) === false && backAndForth(['A', 'B', 'C', 'A', 'B']) === false);
+  check('back and forth: a screen with no signature never counts', backAndForth(['A', '', 'A', '', 'A']) === false && backAndForth(['A', 'B', '', 'B', 'A']) === false);
+  check('back and forth: only the last five are looked at', backAndForth(['A', 'B', 'A', 'B', 'A', 'C', 'D', 'E', 'F', 'G']) === false && backAndForth(['C', 'D', 'A', 'B', 'A', 'B', 'A']) === true);
+  check('back and forth is the LLM\'s, as "stuck", and says so', r({ oscillating: true })?.reason === 'stuck' && /back and forth between the same two states/.test(r({ oscillating: true }).detail));
+  check('not back and forth: a confident choice stays with the decision model', r({ oscillating: false }) === null && r({}) === null);
+  check('the unchanged rule and the final step still come first', /not changed/.test(r({ oscillating: true, unchangedStreak: STUCK_STEPS }).detail) && r({ oscillating: true, final: true }).reason === 'final');
 }
 {
   const since = [{ n: 1, description: 'Open the Clock app', changed: true }, { n: 2, description: 'Tap "Add"', changed: false, result: 'Tapped' }];
@@ -195,6 +210,36 @@ console.log('the hybrid loop:');
     screen: () => tree(el('Home')), abortAfter: 0,
   });
   check(`after ${STUCK_STEPS} unchanged steps the LLM is asked, with the reason`, llmCalls.length === 1 && asked.length === 4 && /not changed for 3 steps/.test(llmCalls[0].messages.at(-1).content), `llm=${llmCalls.length} asked=${asked.length}`);
+}
+{
+  // The end of a list, as on the phone (run_mxyhbmlf05): down, down (nothing moves), up, down, down (nothing moves)…
+  // The page is where the swipes sent so far have left it.
+  let R = null;
+  const pick = (value) => (c, { runner }) => { R = runner; return [value, 0.9]; };
+  const page = () => { let p = 0; for (const c of R?.callsTo('/swipeV2') ?? []) p = Math.max(0, Math.min(2, p + (c.body.startY > c.body.endY ? 1 : -1))); return ['Top', 'Middle', 'Bottom'][p]; };
+  const script = ['scroll_down', 'scroll_down', 'scroll_down', 'scroll_up', 'scroll_down', 'scroll_down', 'scroll_up', 'scroll_down', 'scroll_down', 'scroll_up', 'scroll_down', 'scroll_down'].map(pick);
+  const { outcome, llmCalls, asked } = await hybridRun({
+    chooser: script, maxSteps: 14,
+    llm: [{ role: 'assistant', content: null, tool_calls: [toolCall('taskComplete', { summary: 'The last row is Bottom.' })] }],
+    screen: () => tree(el(page(), { x: 40, y: 300 })),
+  });
+  check('down and up at the end of a list: the LLM is handed the step, and the task is not ended as "no progress"', outcome.status === 'completed' && llmCalls.length === 1, JSON.stringify(outcome));
+  // The screens after the first five steps: Middle, Bottom, Bottom, Middle, Bottom.
+  check('it is handed over at the sixth choice, with the reason', asked.length === 6 && /back and forth between the same two states/.test(llmCalls[0]?.messages.at(-1).content), `asked=${asked.length}`);
+}
+{
+  // The LLM does no better: the task still ends, by the rule that was there before.
+  let R = null; let k = 0;
+  const pick = (value) => (c, { runner }) => { R = runner; return [value, 0.9]; };
+  const page = () => { let p = 0; for (const c of R?.callsTo('/swipeV2') ?? []) p = Math.max(0, Math.min(2, p + (c.body.startY > c.body.endY ? 1 : -1))); return ['Top', 'Middle', 'Bottom'][p]; };
+  const down = () => ({ role: 'assistant', content: null, tool_calls: [toolCall('scroll', {}, `c${k++}`)] });
+  const { outcome, llmCalls } = await hybridRun({
+    chooser: ['scroll_down', 'scroll_down', 'scroll_down', 'scroll_up', 'scroll_down', 'scroll_down', 'scroll_up', 'scroll_down', 'scroll_up', 'scroll_down', 'scroll_up', 'scroll_down'].map(pick), maxSteps: 20,
+    llm: [down(), down(), down(), down(), down(), down(), down(), down()],
+    screen: () => tree(el(page(), { x: 40, y: 300 })),
+  });
+  check('if the LLM goes on the same way, the task still ends as no progress', outcome.status === 'no_progress', JSON.stringify(outcome));
+  check('and the LLM was handed one step for it, not every step after', llmCalls.length === 1, `llm=${llmCalls.length}`);
 }
 {
   const { outcome, llmCalls, asked } = await hybridRun({
