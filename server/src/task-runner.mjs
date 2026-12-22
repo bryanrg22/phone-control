@@ -130,11 +130,16 @@ export function createTaskRunner({
    * how the run ends. Stopped on the phone is the person's own doing: the run
    * is "stopped", not "failed".
    */
-  function lossOf(st, run) {
+  function lossOf(st, run, { agentReported = false } = {}) {
     const r = store._raw(run.id);
     const at = r?.step ? ` at step ${r.step}` : '';
     if (st?.lastSession?.endedOnDevice) return { status: 'stopped', summary: `Automation was stopped on the phone itself (both volume buttons were held), so the task ended${at}.`, error: 'stopped on the phone' };
     if (st?.phoneNet === 'unreachable') return { status: 'failed', summary: 'The connection to your phone was lost during the task. It may have lost signal, been switched off, or run out of battery.', error: 'runner lost mid-run' };
+    // Only the agent saw it: its requests stopped getting through, and by the
+    // time the server looked the phone was answering again (or could not be
+    // asked). What the agent saw is still what happened: the connection went.
+    if (agentReported && st?.runnerHealthy) return { status: 'failed', summary: `The connection to your phone was lost for a moment during the task, so the task ended${at}. The phone is answering again now.`, error: 'connection lost mid-run' };
+    if (agentReported && !st) return { status: 'failed', summary: `The connection to your phone was lost during the task, so the task ended${at}.`, error: 'connection lost mid-run' };
     return { status: 'failed', summary: 'Automation stopped unexpectedly on the phone, so the task ended.', error: 'runner lost mid-run' };
   }
 
@@ -146,7 +151,7 @@ export function createTaskRunner({
       await sleep(L.lostRecheckMs);
       st = (await rec.span('why_lost', { again: true }, () => supervisor.inspect(device)).catch(() => null)) || st;
     }
-    const loss = lossOf(st, run);
+    const loss = lossOf(st, run, { agentReported: true });
     log(`run ${run.id}: the agent lost the phone (${store._raw(run.id)?.deviceLost?.detail || 'no detail'}); ${loss.error}`);
     store.finish(run.id, { success: false, summary: loss.summary, error: loss.error, status: loss.status });
   }

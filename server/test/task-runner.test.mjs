@@ -522,6 +522,35 @@ await ok('the session log trails the failed request: the supervisor is asked a s
   assert.equal(w.order.filter((o) => o === 'inspect').length, 2);
 });
 
+await ok('the agent lost the phone but the phone answers the server: still told as a lost connection, not "stopped unexpectedly"', async () => {
+  // What the connector evals caught (task-connection-lost, 3 of 3): the chat was
+  // told "Automation stopped unexpectedly" and no longer said the connection was lost.
+  for (const [inspects, summary] of [
+    [[{ runnerHealthy: true, phoneNet: 'wifi', lastSession: { endedOnDevice: false } }], /^The connection to your phone was lost for a moment during the task, so the task ended\. The phone is answering again now\.$/],
+    [[null], /^The connection to your phone was lost during the task, so the task ended\.$/],
+  ]) {
+    const w = lostWorld(inspects);
+    const done = w.start();
+    for (let i = 0; i < 50; i++) { w.poll(); await tick(); }
+    w.store.deviceLost(w.run.id, 'ECONNRESET');
+    w.proc.emit('close', 43);
+    for (let i = 0; i < 400 && w.store._raw(w.run.id).status !== 'failed'; i++) { w.poll(); await tick(); }
+    await settled(done);
+    const r = w.store._raw(w.run.id);
+    assert.deepEqual([r.status, r.error], ['failed', 'connection lost mid-run']);
+    assert.match(r.summary, summary);
+  }
+  // A runner that is down with the phone in reach and no stop on the phone is not a connection problem.
+  const w = lostWorld([{ runnerHealthy: false, phoneNet: 'wifi', lastSession: { endedOnDevice: false } }]);
+  const done = w.start();
+  for (let i = 0; i < 50; i++) { w.poll(); await tick(); }
+  w.store.deviceLost(w.run.id, 'ECONNREFUSED');
+  w.proc.emit('close', 43);
+  for (let i = 0; i < 400 && w.store._raw(w.run.id).status !== 'failed'; i++) { w.poll(); await tick(); }
+  await settled(done);
+  assert.match(w.store._raw(w.run.id).summary, /^Automation stopped unexpectedly on the phone/);
+});
+
 await ok('the default leash is 30 s: a Stop pressed between two checks ends the task at 30 s of silence, not 60 (run_mvcvrrv701)', async () => {
   assert.equal(TASK_LIMITS.abandonMs, 30 * 1000);
   // A clock the test sets by hand: the world() clock adds up the waits of loops
