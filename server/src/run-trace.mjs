@@ -348,13 +348,21 @@ export function renderRun(report, { all = false, payloads = false } = {}) {
   L.push('');
   L.push('TIMELINE   (time UTC · seconds since asked · how long)');
   let hidden = 0;
+  let repeats = 0;
+  let lastState = null;
   for (const e of entries) {
     if (!all && routine(e)) { hidden += 1; continue; }
+    // While automation starts the phone is read every few seconds: show each CHANGE of state, with its time.
+    if (e.name === 'bring_up.reading') {
+      const state = e.r.attributes?.state;
+      if (!all && state === lastState) { repeats += 1; continue; }
+      lastState = state;
+    }
     const [what, detail] = describe(e, payloads);
     const flag = e.status === 'ERROR' ? '✗' : e.type === 'open' ? '…' : ' ';
     L.push(`  ${iso(e.t)}  ${offset(e.t - t0).padStart(7)}  ${fmtMs(e.duration_ms).padStart(8)} ${flag} ${e.type === 'open' ? `NEVER ENDED  ${what}` : what}${detail ? `  ${detail}` : ''}`);
   }
-  if (hidden) L.push(`  (${hidden} routine records not shown: healthy watch readings, successful requests to the phone. --all shows them.)`);
+  if (hidden || repeats) L.push(`  (${[hidden ? `${hidden} routine records (healthy watch readings, successful requests to the phone)` : '', repeats ? `${repeats} readings of the phone that repeated the state above them` : ''].filter(Boolean).join(' and ')} not shown. --all shows them.)`);
   L.push('');
   L.push(`PROBLEMS in the task (${report.problems.length})`);
   for (const p of report.problems) L.push(`  ✗ ${p}`);
@@ -365,7 +373,7 @@ export function renderRun(report, { all = false, payloads = false } = {}) {
   for (const g of report.gaps) L.push(`  ! ${g}`);
   if (!report.gaps.length && !report.damage.length) L.push('  none');
   L.push('');
-  L.push(`RECORD: ${report.verdict.toUpperCase()}${report.verdict === 'complete' ? ` — nothing missing; ${t.stored_files_verified} of ${t.stored_files} stored files match their hashes` : report.verdict === 'unverified' ? ` — nothing missing; ${t.stored_files} stored files present, hashes not checked` : report.verdict === 'running' ? ' — the task is still going' : ''}`);
+  L.push(`RECORD: ${report.verdict.toUpperCase()}${report.verdict === 'complete' ? (t.stored_files ? ` — nothing missing; ${t.stored_files_verified} of ${t.stored_files} stored files match their hashes` : ' — nothing missing; no files were stored (the agent did not run)') : report.verdict === 'unverified' ? ` — nothing missing; ${t.stored_files} stored files present, hashes not checked` : report.verdict === 'running' ? ' — the task is still going' : ''}`);
   L.push('');
   L.push('NOT CHECKED');
   for (const n of report.notChecked) L.push(`  - ${n}`);
@@ -378,9 +386,9 @@ export function renderRun(report, { all = false, payloads = false } = {}) {
 /** The list of runs as lines. */
 export function renderList(rows, { limit = 20 } = {}) {
   if (!rows.length) return ['No task records yet.'];
-  const L = ['run id              asked (UTC)           status     steps   took      model                task'];
+  const L = ['run id              asked (UTC)           status     steps   took         model                task'];
   for (const r of rows.slice(0, limit)) {
-    L.push(`${r.run_id.padEnd(18)}  ${String(r.created_at).slice(0, 19).replace('T', ' ')}   ${`${r.status}${r.success === true ? ' ✓' : r.success === false ? ' ✗' : ''}`.padEnd(11)}${`${r.step}/${r.max_steps ?? '?'}`.padEnd(8)}${fmtMs(r.duration_ms).padEnd(10)}${short(r.model ?? '', 20).padEnd(21)}${short(r.task, 60)}`);
+    L.push(`${r.run_id.padEnd(18)}  ${String(r.created_at).slice(0, 19).replace('T', ' ')}   ${`${r.status}${r.success === true ? ' ✓' : r.success === false ? ' ✗' : ''}`.padEnd(11)}${`${r.step}/${r.max_steps ?? '?'}`.padEnd(8)}${fmtMs(r.duration_ms).padEnd(13)}${short(r.model ?? '', 20).padEnd(21)}${short(r.task, 60)}`);
   }
   if (rows.length > limit) L.push(`(${rows.length - limit} older not shown; --limit N shows more)`);
   return L;

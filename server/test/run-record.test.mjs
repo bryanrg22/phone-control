@@ -15,7 +15,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRunRecords, clip, traceparentOf, NO_RECORD } from '../src/run-record.mjs';
-import { readRun, renderRun, listRuns, exitCodeOf } from '../src/run-trace.mjs';
+import { readRun, renderRun, renderList, listRuns, exitCodeOf } from '../src/run-trace.mjs';
 import { createRunStore } from '../src/runs.mjs';
 import { run as phonectl, parseArgs } from '../bin/phonectl.mjs';
 import { parseTraceparent } from '../../agent/record.mjs';
@@ -513,7 +513,13 @@ await ok('automation never comes up and the chat leaves: recorded as stopped bef
   assert.equal(server.some((r) => r.name === 'agent'), false);
   assert.ok(server.some((r) => r.record === 'span' && r.name === 'suspend'), 'the clean-up is not on record');
   assert.equal(report.verdict, 'complete', `gaps: ${report.gaps.join(' | ')}`);
-  assert.ok(renderRun(report).join('\n').includes('phone is "waiting_on_phone"'));
+  const shown = renderRun(report).join('\n');
+  const readings = server.filter((r) => r.name === 'bring_up.reading').length;
+  assert.equal(shown.split('phone is "waiting_on_phone"').length - 1, 1, 'the same state was printed again and again');
+  assert.ok(shown.includes(`${readings - 1} readings of the phone that repeated the state above them`), shown);
+  assert.equal(renderRun(report, { all: true }).join('\n').split('phone is "waiting_on_phone"').length - 1, readings, '--all must show every reading');
+  assert.ok(shown.includes('RECORD: COMPLETE — nothing missing; no files were stored (the agent did not run)'));
+  assert.ok(renderList([{ run_id: 'run_x', created_at: '2026-12-22T02:07:30.619Z', status: 'failed', success: false, step: 0, max_steps: 12, duration_ms: 98000, model: 'hybrid-decisions', task: 't' }])[1].includes('1 min 38 s   hybrid-decisions'), 'a long duration ran into the next column');
   t.cleanup();
 });
 
