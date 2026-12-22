@@ -70,7 +70,27 @@ const device = createDevice({
   host: cfg.driverHost, port: cfg.driverPort, knownApps: fromPhone ? keyboardCandidates(apps, cfg.task) : Object.values(apps), onCall: (c) => (deviceCallSink ? deviceCallSink(c) : earlyDeviceCalls.push(c)) });
 let screenInfo;
 try { screenInfo = await device.info(); } catch (e) {
-  emit('infra', { detail: `the runner on the phone is not answering at ${device.address}: ${e.message}` });
+  const detail = `the runner on the phone is not answering at ${device.address}: ${e.message}`;
+  log(`[setup] ${detail}`);
+  // Leave a record even so. An agent that ended here used to leave nothing of its own, and the
+  // task's record could only say "the agent was started but left no record" (run_mxy8dstg07, 2026-12-22).
+  try {
+    const at = commitOf(REPO);
+    const early = createRecorder({
+      dir: cfg.traceDir, parent: parseTraceparent(process.env.TRACEPARENT),
+      manifest: {
+        task: cfg.task, run_id: cfg.runId, provider: cfg.provider, model: cfg.model,
+        agent: { release: releaseOf(REPO), commit: at.commit, dirty: at.dirty },
+        settings: { max_steps: cfg.maxSteps },
+        device: { address: device.address, simulator: cfg.simulator, screen: null, apps: Object.keys(apps).length, apps_source: appsSource, app_names: Object.keys(apps) },
+        node: process.version,
+      },
+    });
+    for (const c of earlyDeviceCalls.splice(0)) early.deviceCall(c);
+    early.finish({ status: 'device_lost', reason: detail, steps: 0 });
+  } catch (err) { log(`[setup] no record could be written: ${err.message}`); }
+  log(`[outcome] device_lost: ${detail}`);
+  emit('infra', { detail });
   process.exit(EXIT.device_lost);
 }
 log(`[setup] runner ${device.address} · screen ${screenInfo.widthPoints}x${screenInfo.heightPoints} pt · ${Object.keys(apps).length} apps (${appsSource})`);
