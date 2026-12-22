@@ -87,5 +87,21 @@ export function createOpenAI({ model, apiKey, nativeWebSearch = true, temperatur
         raw: { url, request: body, response: r.json, status: r.status, attempts: r.attempts },
       };
     },
+    /**
+     * One web search, asked on its own: the provider's search tool and nothing else.
+     * For --web-search on-demand, where that tool is kept off every other request.
+     * @returns {Promise<{ text: string, searched: boolean, usage: { input_tokens: number, output_tokens: number } }>}
+     */
+    async search(query) {
+      const body = {
+        model, store: false, input: String(query), tools: [{ type: 'web_search' }], tool_choice: 'required',
+        instructions: 'Search the web and answer the query in a few short lines of plain facts, naming the sources. No preamble.',
+      };
+      const r = await postJSON(url, { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body, { provider: 'openai', log });
+      const out = r.json.output || [];
+      const text = out.filter((o) => o.type === 'message').flatMap((o) => o.content || []).filter((c) => c.type === 'output_text').map((c) => c.text).join('\n').trim();
+      const u = r.json.usage || {};
+      return { text, searched: out.some((o) => o.type === 'web_search_call'), usage: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0 } };
+    },
   };
 }

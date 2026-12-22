@@ -81,11 +81,20 @@ const num = (min, max, description) => ({ type: 'number', minimum: min, maximum:
 // so its tool list and hash are unchanged.
 const HAND_BACK = { name: 'handBack', description: 'Give control back to the fast decision model. Call this when the remaining steps are simple taps or scrolls on elements already listed on screen, and nothing needs writing or judging; the decision model then takes them, and hands back to you if it is unsure.', parameters: { type: 'object', properties: { reason: { type: 'string', description: 'What is left for the decision model to do' } }, required: ['reason'] } };
 
-export function toolDefinitions({ apps, braveSearch = false, handBack = false }) {
-  return [...baseTools({ apps, braveSearch }), ...(handBack ? [HAND_BACK] : [])];
+/**
+ * @param {object} o
+ * @param {boolean} [o.braveSearch]      offer webSearch (Gemini has no search of its own: Brave answers it)
+ * @param {boolean} [o.searchOnDemand]   offer webSearch, answered by the provider's own search when called
+ */
+export function toolDefinitions({ apps, braveSearch = false, searchOnDemand = false, handBack = false }) {
+  return [...baseTools({ apps, braveSearch, searchOnDemand }), ...(handBack ? [HAND_BACK] : [])];
 }
 
-function baseTools({ apps, braveSearch }) {
+// With the provider's built-in tool GPT-6 Luna searched before opening a game it had not been told how to
+// play 13 times of 20; with our tool and no more wording, 5 of 20; with this sentence, 19 of 20 (2026-12-22).
+export const SEARCH_FIRST = ' For a game, or an app you do not know, search BEFORE you open it.';
+
+function baseTools({ apps, braveSearch, searchOnDemand }) {
   return [
     { name: 'openApp', description: `Open an app by name. Available: ${Object.keys(apps).join(', ')}`, parameters: { type: 'object', properties: { appName: { type: 'string', description: 'App name' } }, required: ['appName'] } },
     { name: 'takeScreenshot', description: 'Capture the current screen. NOTE: screenshots are auto-captured after action tools (tap, type, etc.) so you usually do NOT need to call this separately. Only use for initial observation or to verify final task completion.', parameters: { type: 'object', properties: {} } },
@@ -103,7 +112,7 @@ function baseTools({ apps, braveSearch }) {
     { name: 'drag', description: 'Drag-and-drop: long press to pick up, move slowly to destination, release. Use for moving cards, rearranging items, drag-and-drop games. Coordinates as percentages.', parameters: { type: 'object', properties: { startX: num(0, 100, 'Start X percentage (pick up)'), startY: num(0, 100, 'Start Y percentage (pick up)'), endX: num(0, 100, 'End X percentage (drop)'), endY: num(0, 100, 'End Y percentage (drop)'), holdDuration: { type: 'number', description: 'Seconds to hold before dragging (default 0.5)' }, dragDuration: { type: 'number', description: 'Seconds for the drag movement (default 1.0)' } }, required: ['startX', 'startY', 'endX', 'endY'] } },
     { name: 'hideKeyboard', description: 'Dismiss the keyboard.', parameters: { type: 'object', properties: {} } },
     { name: 'typeAndSubmit', description: 'Tap a text field, type text, and press enter/send — all in one step. Use this instead of separate tap + inputText + pressKey calls. Much faster for search bars, message fields, form inputs. This tool HANDLES SENDING — do NOT tap the send button after calling this. Instead, take a screenshot to verify the message was sent.', parameters: { type: 'object', properties: { elementText: { type: 'string', description: 'Text of the field to tap (e.g. "Search", "Message") — uses tapText' }, text: { type: 'string', description: 'Text to type' }, submitKey: { type: 'string', enum: ['enter', 'send'], description: 'How to submit after typing (default: enter). "send" taps the Messages blue-arrow button; "enter" presses the keyboard return key.' } }, required: ['elementText', 'text'] } },
-    ...(braveSearch ? [{ name: 'webSearch', description: 'Search the web for information. Use when you encounter an unfamiliar app, game, or interface and need to understand how it works before interacting. Also useful for looking up facts, instructions, or context the user might expect you to know.', parameters: { type: 'object', properties: { query: { type: 'string', description: 'Search query (e.g. "how to play LinkedIn Pinpoint game")' } }, required: ['query'] } }] : []),
+    ...(braveSearch || searchOnDemand ? [{ name: 'webSearch', description: `Search the web for information. Use when you encounter an unfamiliar app, game, or interface and need to understand how it works before interacting. Also useful for looking up facts, instructions, or context the user might expect you to know.${searchOnDemand ? SEARCH_FIRST : ''}`, parameters: { type: 'object', properties: { query: { type: 'string', description: 'Search query (e.g. "how to play LinkedIn Pinpoint game")' } }, required: ['query'] } }] : []),
     { name: 'askUser', description: 'Ask the user a CLOSED question — one with a known small set of answers (2-4 preset options). Use for: confirmation ("Yes / No"), disambiguation ("Mom — 555-1234 / Mom Tracy — 555-9876"), or category-pick. Do NOT use for routine actions like tapping, scrolling, or opening apps. Do NOT use when the answer is freeform (email, password, OTP, search string) — use askUserText for those.', parameters: { type: 'object', properties: { question: { type: 'string', description: 'The question to ask the user' }, options: { type: 'array', items: { type: 'string' }, description: 'List of options for the user to choose from (2-4 options)' } }, required: ['question', 'options'] } },
     { name: 'askUserText', description: 'Ask the user an OPEN/freeform question — when the answer cannot reasonably be enumerated. Use for: email address, username, OTP / 2FA code, search query, password (when explicitly needed), free-text input. The UI will show the user a text field. Do NOT use for confirmations (use askUser with Yes/No options) or for actions you can perform yourself.', parameters: { type: 'object', properties: { question: { type: 'string', description: 'The question to ask the user' }, hint: { type: 'string', description: 'Optional format hint shown as placeholder (e.g. "firstname.lastname@nvidia.com" or "6-digit code")' } }, required: ['question'] } },
     { name: 'taskComplete', description: 'Task is done. Call when verified complete.', parameters: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } },
@@ -124,7 +133,7 @@ const KEY_ALIASES = { search: 'enter', go: 'enter', done: 'enter', backspace: 'd
  * @param {object} ctx.protocol        protocol.mjs (for questions)
  * @param {object} ctx.state           { keyboardUp } — shared with the loop
  */
-export function createToolRunner({ device, apps, screen, protocol, state }) {
+export function createToolRunner({ device, apps, screen, protocol, state, search = null }) {
   const pt = (pctX, pctY) => {
     const s = screen();
     return [Math.round((pctX / 100) * s.widthPoints), Math.round((pctY / 100) * s.heightPoints)];
@@ -356,6 +365,15 @@ export function createToolRunner({ device, apps, screen, protocol, state }) {
     },
 
     async webSearch({ query }) {
+      if (search) {
+        // --web-search on-demand: the provider's own search, asked once, for this query only.
+        try {
+          const r = await search(String(query ?? ''));
+          return { text: r.text ? `Web search results for "${query}":\n\n${r.text}` : 'No search results found.' };
+        } catch (e) {
+          return { error: true, text: `ERROR: web search failed: ${e.message}` };
+        }
+      }
       const key = process.env.BRAVE_API_KEY;
       if (!key) return { error: true, text: 'ERROR: web search is not configured (BRAVE_API_KEY).' };
       const url = new URL('https://api.search.brave.com/res/v1/web/search');
