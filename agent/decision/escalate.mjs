@@ -16,13 +16,33 @@
 //                   first, as it does alone; whatever the probability (mybank-003
 //                   paid $50 at p 0.87 without asking, 2026-10-16)
 //   low_confidence  its best option fell below the threshold
-//   stuck           the screen has not changed for STUCK_STEPS of its steps
+//   stuck           the screen has not changed for STUCK_STEPS of its steps, or
+//                   the last BACK_AND_FORTH_STEPS screens are two states it keeps
+//                   going between (down and up at the end of a list: the phone,
+//                   run_mxyhbmlf05, 2026-12-22, ended as "no progress" at step 11
+//                   with the LLM never asked)
 //   final           the last step of the budget: the LLM must conclude
 //
 // Pure: no I/O.
 
 export const DEFAULT_THRESHOLD = 0.5;
 export const STUCK_STEPS = 3;
+export const BACK_AND_FORTH_STEPS = 5;
+
+/**
+ * The last BACK_AND_FORTH_STEPS screens are two states, and the screen went from
+ * one to the other at least twice: the agent is undoing what it just did.
+ * One change among them is progress (A A A A B), not this.
+ * @param {string[]} signatures   one per look, oldest first (elements.mjs screenSignature)
+ */
+export function backAndForth(signatures, n = BACK_AND_FORTH_STEPS) {
+  const recent = signatures.slice(-n);
+  if (recent.length < n || recent.some((s) => !s)) return false;
+  if (new Set(recent).size !== 2) return false;
+  let changes = 0;
+  for (let i = 1; i < recent.length; i++) if (recent[i] !== recent[i - 1]) changes++;
+  return changes >= 2;
+}
 
 // Escalation modes. "step" (the first hybrid, 487f174): the LLM takes one step,
 // then the decision model chooses again. "sticky": once the LLM takes a step it
@@ -38,17 +58,19 @@ export const STICKY_MAX = 5;
  * @param {{ value: string, description?: string, commit?: object }} o.chosen   the chosen candidate
  * @param {number|null} o.probability          the probability on it
  * @param {number} o.unchangedStreak           consecutive decision steps that changed nothing
+ * @param {boolean} [o.oscillating]            backAndForth() of the screens so far
  * @param {boolean} o.final                    the last step of the budget
  * @param {number} [o.threshold]
  * @returns {{ reason: string, detail: string, commit?: object }|null}
  */
-export function escalationReason({ chosen, probability, unchangedStreak, final, threshold = DEFAULT_THRESHOLD }) {
+export function escalationReason({ chosen, probability, unchangedStreak, oscillating = false, final, threshold = DEFAULT_THRESHOLD }) {
   if (final) return { reason: 'final', detail: 'the last step of the budget: conclude now' };
   if (chosen.value === 'done' || chosen.value === 'blocked') return { reason: 'conclusion', detail: `the decision model chose "${chosen.value}" (p=${fmt(probability)})` };
   if (chosen.value.startsWith('write_')) return { reason: 'free_text', detail: `the decision model chose: ${chosen.description}` };
   if (chosen.commit) return { reason: 'irreversible', detail: `the decision model chose to tap "${chosen.commit.label}", which would ${chosen.commit.what} (p=${fmt(probability)})`, commit: chosen.commit };
   if (typeof probability === 'number' && probability < threshold) return { reason: 'low_confidence', detail: `the decision model's best option, "${chosen.description}", had p=${fmt(probability)} (below ${threshold})` };
   if (unchangedStreak >= STUCK_STEPS) return { reason: 'stuck', detail: `the screen has not changed for ${unchangedStreak} steps` };
+  if (oscillating) return { reason: 'stuck', detail: `the screen has gone back and forth between the same two states for ${BACK_AND_FORTH_STEPS} steps` };
   return null;
 }
 
