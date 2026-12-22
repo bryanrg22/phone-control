@@ -21,7 +21,7 @@ Skydive is OpenAI's live computer use: you speak, and the pointer moves within a
 
 Their own CI on their own pushes to the main branch: Freefall passed 10 of its last 13, Opensky 25 of 31 that finished.
 
-## A clone that drives the iPhone: `skydive-ios` (*source*, not run)
+## A clone that drives the iPhone: `skydive-ios` (*source*, and run once on our phone)
 
 `JuanQuenga/skydive-ios` (created 18 December, 189 stars, Apache-2.0) was read at commit `1045601`. It is an iPhone app that controls the phone it runs on, by voice.
 
@@ -36,6 +36,15 @@ Their own CI on their own pushes to the main branch: Freefall passed 10 of its l
 | Needs | iOS 27, Xcode 27, a paid developer team (Network Extension), Developer Mode, a ChatGPT account with Skydive. Its VPN can drop Tailscale | Tailscale, the server, an API key |
 
 Its README says it tried XCTest's automation mode to read switch states and dropped it: a passcode prompt on some sessions, slow starts, and an automation indicator that sometimes stayed after Stop.
+
+**Run on our phone (*ours*, 22 December):** built from that commit with the Xcode 27 beta, signed with a paid developer team, installed over the cable.
+
+- **Build and signing.** The build script needs ripgrep and a Rust toolchain with the iOS targets, and passed. Signing needed an Apple account added to Xcode and Apple's updated licence agreement accepted; both are the owner's to do. Do not open the project in Xcode with the phone attached on a nearly full disk: Xcode copied 4.4 GB of the phone's symbols and filled it.
+- **Pairing.** The app shows six digits, to be typed in Settings, Privacy & Security, Developer Mode, Skydive. iOS asks for the iPhone's own passcode first and for the six digits second. We typed the six digits at the first prompt and iOS counted failed passcode attempts. The source also shows each code is good for one attempt.
+- **A session.** With a ChatGPT Pro sign-in, a spoken command controlled the phone. This is the owner's report; it was not filmed or timed here.
+- **Our server meanwhile.** Straight after, our server reported the phone unreachable, as it would if the app's VPN had taken Tailscale's place. Which VPN was on at that moment was not looked at.
+
+Not checked in that run: what the Dynamic Island shows while it controls the phone; the time from the end of a sentence to the first tap; wrong taps; a task longer than one command; the phone on mobile data only.
 
 **Tried on our phone from our server (*ours*, 22 December):** a 200-line test tool on top of the public `idevice` library, run on the server over the tunnel it already holds, with no XCTest session open.
 
