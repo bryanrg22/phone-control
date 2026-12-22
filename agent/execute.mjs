@@ -47,6 +47,7 @@ export async function executeToolCalls({ calls, step, runTool, context, recorder
     emit('action', { tool: name, args });
     log(`[tool] ${name}(${JSON.stringify(args)})`);
     if (stuck) stuck.record(name, args);
+    const spanId = recorder.started(`execute_tool ${name}`, { step });
     let r;
     let thrown = null;
     try { r = await runTool(name, args); } catch (e) {
@@ -56,7 +57,7 @@ export async function executeToolCalls({ calls, step, runTool, context, recorder
     }
     log(`[tool] → ${String(r.text).split('\n')[0].slice(0, 200)}`);
     context.toolResult({ id: tc.id, name, text: r.text, isError: !!r.error });
-    recorder.toolCall({ step, id: tc.id, name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null) });
+    recorder.toolCall({ step, id: tc.id, name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null), spanId });
     done.push({ name, args });
     changes = changes || !!r.changesScreen;
     settle = settle || !!r.settle;

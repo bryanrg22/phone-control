@@ -127,7 +127,7 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     await autoAllowNotifications(step);
     const obs = await observe(device);
     screen = obs.screen;
-    recorder.observation({ step, image: obs.image, elements: obs.elements });
+    recorder.observation({ step, image: obs.image, elements: obs.elements, app: appOnScreen(obs.hierarchy) });
     const check = step === 0 ? { nudge: null, stop: null } : progress.observe(obs.signature);
     const keyboardUp = await device.keyboardVisible().catch(() => state.keyboardUp);
     state.keyboardUp = keyboardUp;
@@ -195,17 +195,18 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     if (final) context.say(FINAL_STEP);
     emit('thinking');
     const start = Date.now();
+    const spanId = recorder.started(`chat ${model.model}`, { step, kind: 'CLIENT' });
     let result;
     try {
       result = await model.complete({ messages: context.messages, tools: toolDefs, onlyTools: final ? ['taskComplete', 'taskFailed'] : null });
     } catch (e) {
-      recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, error: e, escalation: why });
+      recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, error: e, escalation: why, spanId });
       if (e.nonRecoverable) { log(`[llm] ${e.message}`); return { status: 'errored', reason: e.message, steps: step }; }
       log(`[llm] request failed, step lost: ${e.message}`);
       return 'lost';
     }
     llmSteps += 1;
-    recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, result, escalation: why });
+    recorder.modelCall({ step, start, end: Date.now(), provider: model.provider, requestModel: model.model, messages: context.messages, tools: toolDefs, result, escalation: why, spanId });
     const msg = result.message;
     if (msg.content) log(`[llm] ${msg.content.slice(0, 300)}`);
     const calls = msg.tool_calls || [];
@@ -281,11 +282,12 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     // ── the decision model ──
     emit('thinking');
     const start = Date.now();
+    const decisionSpan = recorder.started(`chat ${decider.model}`, { step, kind: 'CLIENT' });
     let answer;
     try {
       answer = await decider.decide({ instructions, state: st, candidates });
     } catch (e) {
-      recorder.modelCall({ step, start, end: Date.now(), provider: decider.provider, requestModel: decider.model, messages, tools, error: e });
+      recorder.modelCall({ step, start, end: Date.now(), provider: decider.provider, requestModel: decider.model, messages, tools, error: e, spanId: decisionSpan });
       if (e.nonRecoverable) {
         log(`[model] ${e.message}`);
         return { status: 'errored', reason: e.message, steps: step };
@@ -310,7 +312,7 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
     };
     const ranked = Object.entries(answer.probabilities).sort((a, b) => b[1] - a[1]);
     recorder.modelCall({
-      step, start, end: Date.now(), provider: decider.provider, requestModel: decider.model, messages, tools, result,
+      step, start, end: Date.now(), provider: decider.provider, requestModel: decider.model, messages, tools, result, spanId: decisionSpan,
       decision: { choice: answer.choice, probability: answer.probability, confidence: answer.confidence, candidates: candidates.length, probabilities: Object.fromEntries(ranked), ...(why ? { escalated: why.reason } : {}) },
     });
     log(`[model] ${result.message.content}${ranked.length > 1 ? ` · next: ${ranked.slice(1, 4).map(([v, p]) => `${v} ${round3(p)}`).join(', ')}` : ''}`);
@@ -335,6 +337,7 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
       emit('action', { tool: name, args });
       log(`[tool] ${name}(${JSON.stringify(args)})`);
       const tStart = Date.now();
+      const toolSpan = recorder.started(`execute_tool ${name}`, { step });
       let r;
       let thrown = null;
       try { r = await runTool(name, args); } catch (e) {
@@ -343,7 +346,7 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
         r = { error: true, text: `Error: ${e.message}` };
       }
       log(`[tool] → ${String(r.text).split('\n')[0].slice(0, 200)}`);
-      recorder.toolCall({ step, id: callId(k), name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null) });
+      recorder.toolCall({ step, id: callId(k), name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null), spanId: toolSpan });
       changes = changes || !!r.changesScreen;
       settle = settle || !!r.settle;
       lastResult = String(r.text ?? '').split('\n')[0].slice(0, 120);

@@ -19,7 +19,7 @@ import { toolDefinitions, createToolRunner } from './tools.mjs';
 import { systemPrompt } from './prompt.mjs';
 import { createContext } from './context.mjs';
 import { createStuckDetector, createProgressMonitor } from './stuck.mjs';
-import { createRecorder } from './record.mjs';
+import { createRecorder, parseTraceparent } from './record.mjs';
 import { runLoop } from './loop.mjs';
 import { runDecisionLoop } from './decision/loop.mjs';
 import { INSTRUCTIONS as DECISION_INSTRUCTIONS } from './decision/question.mjs';
@@ -49,7 +49,10 @@ const hybridKeys = hybrid ? { chooser: keyFor(hybrid.chooser.provider), llm: key
 
 // ─── the phone ───
 const { apps, source: appsSource } = await installedApps({ simulatorUdid: cfg.simulator });
-const device = createDevice({ host: cfg.driverHost, port: cfg.driverPort, knownApps: Object.values(apps) });
+// Requests to the phone made before the record exists are held, then filed with it.
+let deviceCallSink = null;
+const earlyDeviceCalls = [];
+const device = createDevice({ host: cfg.driverHost, port: cfg.driverPort, knownApps: Object.values(apps), onCall: (c) => (deviceCallSink ? deviceCallSink(c) : earlyDeviceCalls.push(c)) });
 let screenInfo;
 try { screenInfo = await device.info(); } catch (e) {
   emit('infra', { detail: `the runner on the phone is not answering at ${device.address}: ${e.message}` });
@@ -83,6 +86,8 @@ const runTool = createToolRunner({ device, apps, screen: () => state.screen(), p
 const commit = commitOf(REPO);
 const recorder = createRecorder({
   dir: cfg.traceDir,
+  // Started by the server, this run is part of the task's trace (server/src/run-record.mjs).
+  parent: parseTraceparent(process.env.TRACEPARENT),
   manifest: {
     task: cfg.task, run_id: cfg.runId, provider: cfg.provider, model: cfg.model,
     agent: { release: releaseOf(REPO), commit: commit.commit, dirty: commit.dirty },
@@ -93,10 +98,12 @@ const recorder = createRecorder({
       ...(hybrid ? { hybrid: { chooser: hybrid.chooser, llm: hybrid.llm, escalation_threshold: cfg.escalationThreshold, escalation_mode: cfg.escalationMode, ...(sticky ? { sticky_max: STICKY_MAX } : {}), escalation: 'conclusion, free_text, irreversible (a tap that pays, orders, deletes or sends; an LLM tap that pays, orders or deletes is held until the user confirms), low_confidence (below the threshold), stuck (3 unchanged screens), final' } } : {}),
     },
     prompt_sha256: system ? sha(system) : null, tools_sha256: sha(JSON.stringify(toolDefs)),
-    device: { address: device.address, simulator: cfg.simulator, screen: screenInfo, apps: Object.keys(apps).length, apps_source: appsSource },
+    device: { address: device.address, simulator: cfg.simulator, screen: screenInfo, apps: Object.keys(apps).length, apps_source: appsSource, app_names: Object.keys(apps) },
     node: process.version,
   },
 });
+deviceCallSink = (c) => recorder.deviceCall(c);
+for (const c of earlyDeviceCalls.splice(0)) recorder.deviceCall(c);
 
 // A first-launch "Would Like to Send You Notifications" alert, answered Allow
 // without spending a step, unless the task is about permissions. Kept as the

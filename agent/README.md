@@ -70,12 +70,15 @@ Each event is one line on standard output, `@agent-event ` followed by JSON: `st
 
 With `--trace-dir <dir>` the agent writes everything needed to replay or judge the run without re-running it, using the OpenTelemetry GenAI names for fields:
 
-- `manifest.json`: the task, model, settings, the agent's release and commit, hashes of the prompt and the tool definitions, the device, how the run ended, and totals (tokens in, cached, out, reasoning; model and tool calls; tool errors).
-- `trace.jsonl`: one line per record, in order. A `chat` span per model request: the model asked for and the model that answered, finish reason, tokens, timing, and references to the exact request and response. An `execute_tool` span per tool call: arguments, result, timing, error, or "not run". An `observation` event per screen shown to the model. Last, the `invoke_agent` span for the whole run.
+- `manifest.json`: the task, model, settings, the agent's release and commit, hashes of the prompt and the tool definitions, the device with the apps the agent can open by name, how the run ended, and totals (tokens in, cached, out, reasoning; model and tool calls; tool errors; requests to the phone and how many failed). Written when the run starts, with `state: "running"`, and again when it ends, with `state: "ended"`: a run killed outright leaves a manifest that says so.
+- `trace.jsonl`: one line per record, in order. A `chat` span per model request: the model asked for and the model that answered, finish reason, tokens, timing, every try, and references to the exact request and response. An `execute_tool` span per tool call: arguments, result, timing, error, or "not run". An HTTP client span per request to the runner on the phone (`POST /touch`): how long it took, the status, and when it failed, why (`ECONNREFUSED`, `timeout`, the status code) with the cause under "fetch failed". An `observation` event per screen shown to the model, with the app it belongs to. Last, the `invoke_agent` span for the whole run.
+- A model request and a tool call also write a `span_start` line before the work begins, with the span id the finished span will carry. OpenTelemetry exports a span when it ends, which leaves nothing for work that hangs or dies with the process; the start line is what shows where a killed run stopped. Readers that count calls count `span` lines.
 - `blobs/sha256/<hex>.<ext>`: every image, request body, response body, system prompt and tool list, stored once by content hash. In a stored request each base64 image is replaced by `{"$blob": "<path>"}`, the file holding those exact bytes.
 - `transcript.md`: the run for a person to read: each model reply and tool call, each screen as an image, its element list.
 
-Request headers are never recorded (they carry the API key) and key-shaped strings are scrubbed from every file. On a real phone the record contains the screen, so the server writes one only when the operator sets `AGENT_TRACE_DIR`.
+Request headers are never recorded (they carry the API key) and key-shaped strings are scrubbed from every file. On a real phone the record contains the screen.
+
+Started by the server, the agent writes this record into the task's folder (`runs/<run id>/agent/`, next to the server's own record of the task) and joins the task's trace: the server passes a W3C `traceparent` in the `TRACEPARENT` environment variable, the form OpenTelemetry defines for handing a trace to a child process, and the agent's records then carry the task's trace id and hang under the server's step that started it. `phonectl trace <run id>` reads both as one timeline ([docs/operations.md](../docs/operations.md), "What happened in a task").
 
 ## Design choices, and why
 

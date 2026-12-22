@@ -20,16 +20,29 @@ const execFileP = promisify(execFile);
  * @param {string} o.host        the runner's address: the phone over the tunnel, or 127.0.0.1 for a simulator
  * @param {number} o.port
  * @param {string[]} [o.knownApps]  bundle IDs of the installed apps (see keyboardVisible)
+ * @param {(call: object) => void} [o.onCall]  told of every request once it is over: { method, path, url, host, port, start, end, status, error }
  */
-export function createDevice({ host, port, knownApps = [] }) {
+export function createDevice({ host, port, knownApps = [], onCall = null }) {
   const base = `http://${host}:${port}`;
 
   async function call(method, path, body = null) {
     const opts = { method, signal: AbortSignal.timeout(30000) };
     if (body !== null) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
-    const resp = await fetch(`${base}${path}`, opts);
-    if (!resp.ok) throw new Error(`runner ${path} failed (${resp.status}): ${(await resp.text().catch(() => '')).slice(0, 150)}`);
-    return resp;
+    const start = Date.now();
+    let status = null;
+    let error = null;
+    try {
+      const resp = await fetch(`${base}${path}`, opts);
+      status = resp.status;
+      if (!resp.ok) throw new Error(`runner ${path} failed (${resp.status}): ${(await resp.text().catch(() => '')).slice(0, 150)}`);
+      return resp;
+    } catch (e) {
+      error = e;
+      throw e;
+    } finally {
+      // The time to the response's headers; a body read afterwards is not in it.
+      if (onCall) { try { onCall({ method, path, url: `${base}${path}`, host, port, start, end: Date.now(), status, error }); } catch { /* a record must not break a call */ } }
+    }
   }
   // Most routes ignore the app list (they read the foreground app themselves)
   // but their request schema requires one.

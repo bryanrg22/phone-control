@@ -59,6 +59,8 @@ export async function startFakeRunner({ screen = () => tree(el('Home')), dead = 
     /** Calls to one route, in order. */
     callsTo: (path) => calls.filter((c) => c.path === path),
     kill() { state.dead = true; },
+    /** The phone is gone from the network: nothing listens, open connections are cut. */
+    drop() { server.close(); server.closeAllConnections(); },
     close: () => new Promise((r) => server.close(r)),
   };
 }
