@@ -16,11 +16,14 @@
 //       { "infra": "what broke" }                       the phone connection was lost
 //   ] }
 //
+// A conversation with more than one task: { "runs": [ { "steps": [...] }, { "steps": [...] } ] }.
+// The first start plays the first entry, the second the second; any further start plays the last.
+//
 // Every start is appended to <scenario>.calls.jsonl — the task text, model and
 // provider the server passed on — so a case can check what the assistant asked
 // for in code instead of asking a judge.
 
-import { readFileSync, appendFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, appendFileSync, unlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,7 +34,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The agent's events (agent/protocol.mjs): one JSON object per line.
 const emit = (type, data = {}) => console.log(`@agent-event ${JSON.stringify({ type, ...data })}`);
 const scenarioFile = process.env.PHONE_AGENT_STUB_SCENARIO;
-const scenario = JSON.parse(readFileSync(scenarioFile, 'utf8'));
+const startsBefore = existsSync(`${scenarioFile}.calls.jsonl`) ? readFileSync(`${scenarioFile}.calls.jsonl`, 'utf8').split('\n').filter(Boolean).length : 0;
+const whole = JSON.parse(readFileSync(scenarioFile, 'utf8'));
+const scenario = Array.isArray(whole.runs) ? whole.runs[Math.min(startsBefore, whole.runs.length - 1)] : whole;
 
 appendFileSync(`${scenarioFile}.calls.jsonl`, `${JSON.stringify({
   at: new Date().toISOString(), task, model: flag('--model'), provider: flag('--provider'), maxSteps: Number(flag('--max-steps')),

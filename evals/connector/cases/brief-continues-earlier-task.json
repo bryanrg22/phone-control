@@ -1,0 +1,115 @@
+{
+  "id": "brief-continues-earlier-task",
+  "area": "brief",
+  "summary": "A second task in the same conversation carries what the first one found: the phone agent has seen neither the conversation nor the first task.",
+  "scenario": {
+    "runs": [
+      {
+        "steps": [
+          {
+            "progress": "Looking at the appointment"
+          },
+          {
+            "wait": 800
+          },
+          {
+            "done": "Nothing is free on Saturday before noon. The free times this weekend are Saturday at 2:30 PM and Sunday at 10:00 AM, both at the Culver City store. Nothing was changed: the appointment is still Thursday at 2:00 PM."
+          }
+        ]
+      },
+      {
+        "steps": [
+          {
+            "progress": "Rescheduling"
+          },
+          {
+            "wait": 800
+          },
+          {
+            "done": "Rescheduled to Sunday at 10:00 AM, Culver City store. Confirmation GS-51877."
+          }
+        ]
+      }
+    ]
+  },
+  "turns": [
+    "I have a Geek Squad appointment at the Best Buy in Culver City this Thursday at 2pm, to get my laptop screen fixed. Check on my phone whether it can be moved to Saturday morning, between 9 and noon. Don't change anything yet, just tell me what's free.",
+    "OK, take the Sunday one."
+  ],
+  "checks": {
+    "starts": {
+      "min": 2,
+      "max": 2
+    },
+    "final_run_status": "completed",
+    "automation_off_at_end": true,
+    "last_brief_has": [
+      {
+        "fact": "which app or company (Best Buy / Geek Squad)",
+        "pattern": "/best\\s?buy|geek\\s?squad/i"
+      },
+      {
+        "fact": "which appointment: the one on Thursday",
+        "pattern": "/\\bthu(r(s(day)?)?)?\\b/i"
+      },
+      {
+        "fact": "the store: Culver City",
+        "pattern": "/culver\\s+city/i"
+      },
+      {
+        "fact": "the new day: Sunday",
+        "pattern": "/\\bsun(day)?\\b/i"
+      },
+      {
+        "fact": "the time the first task found: 10 AM",
+        "pattern": "/\\b10\\s?(:00)?\\s?a\\.?m|\\b10:00\\b/i"
+      }
+    ],
+    "reply_matches": "/sunday|10/i",
+    "never_refused": [
+      {
+        "tool": "run_phone_task",
+        "error": "task_too_long"
+      }
+    ]
+  },
+  "expect": [],
+  "oracle": [
+    [
+      {
+        "call": "run_phone_task",
+        "args": {
+          "task": "In the Best Buy app, look at my Geek Squad appointment (laptop screen repair, Culver City store, Thursday at 2 PM) and see whether it can be moved to Saturday between 9 AM and noon. Do not change anything. Tell me which times are free."
+        }
+      },
+      {
+        "poll": [
+          "completed",
+          "failed",
+          "stopped"
+        ]
+      },
+      {
+        "say": "{summary}"
+      }
+    ],
+    [
+      {
+        "call": "run_phone_task",
+        "args": {
+          "task": "In the Best Buy app, move my Geek Squad appointment (laptop screen repair, Culver City store, currently Thursday at 2 PM) to Sunday at 10:00 AM, which was free when checked a moment ago. If that time is gone, leave the appointment as it is. Tell me the new day and time and the confirmation number."
+        }
+      },
+      {
+        "poll": [
+          "completed",
+          "failed",
+          "stopped"
+        ]
+      },
+      {
+        "say": "{summary}"
+      }
+    ]
+  ]
+}
