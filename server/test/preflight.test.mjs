@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { parseScreenState, collectStrings, findBanner, bannerSwipe } from '../../device/screen-state.mjs';
 import { describePhoneState, parseDeviceOverrides, createSupervisorClient } from '../src/preflight.mjs';
-import { createDeviceResolver } from '../src/device-resolver.mjs';
+import { createDeviceResolver, RETRY_AFTER_SECONDS } from '../src/device-resolver.mjs';
 import { createToolApi } from '../src/tool-api.mjs';
 import { fingerprint, serverFiles, agentFiles, createVersionInfo, releaseOf, commitOf, toolsFingerprint } from '../src/version.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -260,6 +260,38 @@ await ok('a start that died waiting on the owner is reported ONCE, then retried 
   const second = await r.status('u1', { start: true });
   assert.equal(second.state, 'waking');
   assert.equal(calls.arm.length, 1);
+});
+
+await ok('asking for a task again after a failed start: refused for the first seconds, then allowed, and the start then goes ahead', async () => {
+  // The real phone, 2026-12-21 (run_mxy6up4201): the task failed on a locked phone with
+  // "Unlock it ... then ask me again", and asking again was refused for three minutes.
+  let age = 2;
+  const { r, calls } = resolver({ status: () => ({ ...base, tunnelState: 'live', arm: armFailed('waiting-on-phone', age) }) });
+  // The task that hit the failure read it on the start path: that is the one report.
+  assert.equal((await r.status('u1', { start: true })).state, 'needs_attention');
+  // A chat that tries again by itself does so within a few seconds: still refused.
+  for (age of [2, 5, RETRY_AFTER_SECONDS - 1]) {
+    const s = await r.status('u1');
+    assert.deepEqual([s.state, s.ready, s.retryable], ['needs_attention', false, undefined], `at ${age} s`);
+  }
+  // A person who unlocked the phone and asked again.
+  for (age of [RETRY_AFTER_SECONDS, 60, 179]) {
+    const s = await r.status('u1');
+    assert.deepEqual([s.state, s.ready, s.startable, s.retryable], ['needs_attention', false, undefined, true], `at ${age} s`);
+    assert.match(s.message, /Unlock it/, 'the status still says what went wrong');
+  }
+  assert.equal(calls.arm.length, 0, 'looking never starts automation');
+  assert.equal((await r.status('u1', { start: true })).state, 'waking');
+  assert.equal(calls.arm.length, 1);
+});
+
+await ok('asking again is not allowed where it could do no good: the server may not start automation, or the phone cannot be reached', async () => {
+  const failed = { ...base, tunnelState: 'live', arm: armFailed('waiting-on-phone', 60) };
+  assert.equal((await resolver({ status: failed, startArm: false }).r.status('u1')).retryable, undefined);
+  const gone = await resolver({ status: { ...failed, phoneNet: 'unreachable' } }).r.status('u1');
+  assert.deepEqual([gone.state, gone.retryable], ['unreachable', undefined]);
+  const noAge = await resolver({ status: { ...failed, arm: { ...failed.arm, ageSec: null } } }).r.status('u1');
+  assert.equal(noAge.retryable, undefined);
 });
 
 await ok('an operator override redirects to the phone\'s real address (by email, any case)', async () => {

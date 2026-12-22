@@ -289,7 +289,9 @@ export function createToolApi({
       // Looking only — the task runner is what starts automation, so the banner
       // appears when the task begins and not a moment earlier.
       const device = await devices.status(uid);
-      if (!device.ready && !device.startable) {
+      // retryable: the last start failed for a reason the owner can fix, they have
+      // been told, and this is them asking again.
+      if (!device.ready && !device.startable && !device.retryable) {
         return { ok: false, error: device.state, ready: false, message: device.message };
       }
 
