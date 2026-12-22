@@ -189,7 +189,7 @@ export class SimPhone {
     this.banner = null;            // another app's Live Activity expanded over the top: { text }
     this.foregroundApp = 'com.apple.springboard';
     this.buttons = [];            // every hardware button the runner was asked to press
-    this.homeStuck = false;       // true: a Home press is accepted and does nothing
+    this.homeStuck = false;       // true: a Home press is accepted and does nothing; a number: the next that many do nothing
     this.bannerOnLeave = null;    // { app, text }: leaving this app drops a banner
     this.userApps = null;         // what `apps list -t User` answers; null → a default listing
     this.swipes = [];
@@ -281,7 +281,8 @@ export class SimPhone {
         if (req.url === '/launchApp') { this.foregroundApp = j.bundleId; return send({}); }
         if (req.url === '/pressButton') {
           this.buttons.push(j.button);
-          if (j.button === 'home' && !this.homeStuck) {
+          const stuck = typeof this.homeStuck === 'number' ? this.homeStuck-- > 0 : this.homeStuck;
+          if (j.button === 'home' && !stuck) {
             // Leaving an app that is mid-reply drops its banner over the Home screen.
             if (this.bannerOnLeave && this.foregroundApp === this.bannerOnLeave.app) { this.banner = { text: this.bannerOnLeave.text, stubborn: 0 }; this.bannerOnLeave = null; }
             this.foregroundApp = 'com.apple.springboard';

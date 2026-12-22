@@ -663,7 +663,7 @@ await scenario('stopped on the phone: the chat app is still brought to the front
   assert.deepEqual([bad.launched, A.counters.dvtLaunches], [false, 1], 'a malformed bundle id reached the developer service');
 });
 
-await scenario('before a task: the chat app that asked for it is left with one Home press; any other app is left alone', async () => {
+await scenario('before a task: the chat app that asked for it is left with a Home press, repeated if it does not take; any other app is left alone', async () => {
   await armOk(A);
   const CHAT = 'com.anthropic.claude';
   A.foregroundApp = 'com.bestbuy.buyphone'; A.buttons.length = 0;
@@ -673,15 +673,23 @@ await scenario('before a task: the chat app that asked for it is left with one H
   const plain = await h.mode(A, '--prepare-screen');
   assert.deepEqual([plain.leave, A.buttons.length, A.foregroundApp], [undefined, 0, CHAT], 'without --leave-app nothing may be pressed');
   const left = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
-  assert.deepEqual([left.leave.inFront, left.leave.left, A.buttons, A.foregroundApp], [true, true, ['home'], 'com.apple.springboard'], JSON.stringify(left));
+  assert.deepEqual([left.leave.inFront, left.leave.left, left.leave.presses, A.buttons, A.foregroundApp], [true, true, 1, ['home'], 'com.apple.springboard'], 'a press that worked must not be followed by another: ' + JSON.stringify(left));
+  assert.equal(other.leave.presses, 0);
   // Leaving the chat mid-reply drops its banner: it is cleared too, before the agent looks.
   A.foregroundApp = CHAT; A.buttons.length = 0; A.swipes.length = 0; A.bannerOnLeave = { app: CHAT, text: 'Claude’s reply' };
   const withBanner = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
   assert.deepEqual([withBanner.leave.left, withBanner.bannerFound, withBanner.cleared, withBanner.swipes, A.banner], [true, true, true, 1, null], JSON.stringify(withBanner));
-  // A Home press that does nothing is reported, not assumed to have worked.
-  A.foregroundApp = CHAT; A.homeStuck = true;
+  // A Home press that does nothing is tried again (run_mxybyd6d01: one press was accepted and the chat stayed in front).
+  A.foregroundApp = CHAT; A.homeStuck = 1; A.buttons.length = 0;
+  const second = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
+  assert.deepEqual([second.leave.left, second.leave.presses, A.buttons, A.foregroundApp], [true, 2, ['home', 'home'], 'com.apple.springboard'], 'the agent would start on the chat\'s own screen: ' + JSON.stringify(second));
+  A.foregroundApp = CHAT; A.homeStuck = 2; A.buttons.length = 0;
+  const third = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
+  assert.deepEqual([third.leave.left, third.leave.presses], [true, 3]);
+  // One that never takes is given up on after three, and reported, not assumed to have worked.
+  A.foregroundApp = CHAT; A.homeStuck = true; A.buttons.length = 0;
   const stuck = await h.mode(A, '--prepare-screen', '--leave-app', CHAT);
-  assert.deepEqual([stuck.leave.inFront, stuck.leave.left], [true, false]);
+  assert.deepEqual([stuck.leave.inFront, stuck.leave.left, stuck.leave.presses, A.buttons.length, A.foregroundApp], [true, false, 3, 3, CHAT]);
   A.homeStuck = false; A.buttons.length = 0;
   const bad = await h.mode(A, '--prepare-screen', '--leave-app', 'not a bundle; rm -rf');
   assert.equal(A.buttons.length, 0, 'a malformed bundle id led to a button press');

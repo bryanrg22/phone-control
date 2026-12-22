@@ -270,7 +270,7 @@ export function createTaskRunner({
           : { result: p ?? null }),
       });
       if (prep?.bannerFound) log(`run ${run.id}: banner "${prep.text}" over the screen — ${prep.cleared ? 'swiped away' : 'could NOT be cleared'} (${prep.swipes} swipe(s))`);
-      if (prep?.leave?.inFront) log(`run ${run.id}: ${prep.leave.app} was in front — ${prep.leave.left ? 'left it for the Home screen' : 'could NOT leave it'}`);
+      if (prep?.leave?.inFront) log(`run ${run.id}: ${prep.leave.app} was in front — ${prep.leave.left ? 'left it for the Home screen' : 'could NOT leave it'}${prep.leave.presses > 1 ? ` (${prep.leave.presses} Home presses)` : ''}`);
       if (terminal(run)) return;
 
       // The apps this phone really has, so the agent can open any of them by name.
