@@ -354,11 +354,11 @@ export async function runDecisionLoop({ task, maxSteps, decider, device, runTool
       let thrown = null;
       try { r = await runTool(name, args); } catch (e) {
         thrown = e;
-        deviceFailed = true;
-        r = { error: true, text: `Error: ${e.message}` };
+        if (e?.code === 'HELD') r = { error: true, held: true, text: e.message, changesScreen: true };   // not the phone's failure; look again before choosing
+        else { deviceFailed = true; r = { error: true, text: `Error: ${e.message}` }; }
       }
       log(`[tool] → ${String(r.text).split('\n')[0].slice(0, 200)}`);
-      recorder.toolCall({ step, id: callId(k), name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: thrown ? 'device' : (r.error ? 'model' : null), spanId: toolSpan });
+      recorder.toolCall({ step, id: callId(k), name, args, start: tStart, end: Date.now(), result: r.text, error: r.error ? (thrown ? thrown.message : r.text) : null, layer: r.held ? 'hold' : thrown ? 'device' : (r.error ? 'model' : null), spanId: toolSpan });
       changes = changes || !!r.changesScreen;
       settle = settle || !!r.settle;
       lastResult = String(r.text ?? '').split('\n')[0].slice(0, 120);

@@ -5,7 +5,7 @@
 // output, the answer file for questions, and the exit codes. They run the real
 // agent.mjs, so they hold across any rewrite of its insides.
 
-import { mkdtempSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startFakeRunner, tree, el } from './rig/fake-runner.mjs';
@@ -161,6 +161,30 @@ await scenario('a screen that never changes stops the run', {
   const everything = readdirSync(join(dir, 'blobs', 'sha256')).map((f) => readFileSync(join(dir, 'blobs', 'sha256', f), 'latin1')).join('') + readFileSync(join(dir, 'trace.jsonl'), 'utf8') + readFileSync(join(dir, 'manifest.json'), 'utf8');
   check('the API key appears nowhere in the record', !everything.includes('TESTKEY0') && !everything.includes('sk-ant-api03'));
   check('a transcript a person can read', readFileSync(join(dir, 'transcript.md'), 'utf8').includes('openApp'));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+{
+  // The hold begins while the model is choosing: the action it chose must not be sent, the model is told why,
+  // and it is not counted as the phone failing (four such steps in a row would end the task as "the phone stopped answering").
+  const dir = mkdtempSync(join(tmpdir(), 'loop-hold-'));
+  const holdFile = join(dir, 'agent-hold');
+  let touchesWhenHeld = [];
+  const heldTap = (runner) => () => { writeFileSync(holdFile, ''); touchesWhenHeld.push(runner.callsTo('/touch').length); setTimeout(() => rmSync(holdFile, { force: true }), 400); return toolUse('tap', { x: 50, y: 50 }); };
+  let n = 0;
+  await scenario('held while the model was choosing, five steps in a row', {
+    screen: () => tree(el(`Screen ${n++}`)),
+    script: (runner) => [heldTap(runner), heldTap(runner), heldTap(runner), heldTap(runner), heldTap(runner), toolUse('tap', { x: 50, y: 50 }), toolUse('taskComplete', { summary: 'Tapped once.' })],
+    env: { AGENT_HOLD_FILE: holdFile }, maxSteps: 12,
+  }, ({ code, events, runner, model, stdout }) => {
+    check('the task goes on and finishes: a pause is not the phone failing', code === 0 && events.at(-1)?.type === 'done', `exit ${code} ${JSON.stringify(events.at(-1))}`);
+    check('none of the five held taps reached the phone; the one chosen after the hold did', runner.callsTo('/touch').length === 1 && touchesWhenHeld.join() === '0,0,0,0,0', `${runner.callsTo('/touch').length} ${touchesWhenHeld.join()}`);
+    const shown = (req) => Number((JSON.stringify(req.body.messages).match(/Screen (\d+)/g) || ['Screen -1']).at(-1).split(' ')[1]);
+    const told = JSON.stringify(model.requests[1].body.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === 'tool_result'));
+    check('the model is told the action was not done and to look again, not that the phone failed', /Not done: the task was paused because nobody was following it/.test(told) && !/Error: /.test(told), told.slice(0, 300));
+    check('and it is shown the screen as it is after the hold, not the one it chose on', shown(model.requests[1]) > shown(model.requests[0]), `${shown(model.requests[0])} then ${shown(model.requests[1])}`);
+    check('the agent\'s log says when it was held and for how long', /\[hold\] nobody is following the task in the chat: keeping the phone still/.test(stdout) && /\[hold\] released after 0\.\d s/.test(stdout));
+  });
   rmSync(dir, { recursive: true, force: true });
 }
 

@@ -99,7 +99,7 @@ check('display name → bundle ID', apps.Clock === 'com.iosworld.benchmark.clock
       ['pressKey', () => dh.pressKey('enter')], ['pressButton', () => dh.pressButton('home')], ['launchApp', () => dh.launchApp('com.apple.Preferences')], ['drag', () => dh.drag(1, 1, 2, 2)]]) {
       const before = seenH.length;
       let settled = null;
-      const p = go().then(() => { settled = 'sent'; }, (e) => { settled = e.message; });
+      const p = go().then(() => { settled = 'sent'; }, (e) => { settled = e.code === 'HELD' ? e.message : `wrong code ${e.code}`; });
       await new Promise((r) => { setTimeout(r, 250); });
       const waited = settled === null && seenH.length === before;
       rmSync(holdFile, { force: true });

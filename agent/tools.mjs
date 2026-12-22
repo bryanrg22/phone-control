@@ -258,7 +258,7 @@ export function createToolRunner({ device, apps, screen, protocol, state }) {
       // Return first: it closes most keyboards and never navigates. A tap is
       // tried only on a spot the hierarchy says is empty — a fixed tap at the
       // top edge once hit a sheet's grabber and collapsed it.
-      try { await device.pressKey('enter'); } catch { /* no field focused */ }
+      try { await device.pressKey('enter'); } catch (e) { if (e?.code === 'HELD') throw e; /* otherwise: no field focused */ }
       await sleep(350);
       if (await device.keyboardVisible().catch(() => false)) {
         const spot = await device.emptySpotAboveKeyboard().catch(() => null);

@@ -4,7 +4,7 @@
 
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,9 +78,9 @@ console.log('the hybrid model spec:');
 
 // ── the loop, in process: a scripted chooser and a scripted LLM, a fake phone ──
 const toolCall = (name, args, id = `call_${Math.random().toString(36).slice(2, 8)}`) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
-async function hybridRun({ chooser, llm, screen, maxSteps = 10, threshold = 0.5, abortAfter = 8, traceDir = null, sticky = false }) {
+async function hybridRun({ chooser, llm, screen, maxSteps = 10, threshold = 0.5, abortAfter = 8, traceDir = null, sticky = false, holdFile = null }) {
   const runner = await startFakeRunner({ screen });
-  const device = createDevice({ host: '127.0.0.1', port: runner.port, knownApps: ['com.apple.mobiletimer'] });
+  const device = createDevice({ host: '127.0.0.1', port: runner.port, knownApps: ['com.apple.mobiletimer'], holdFile });
   // Where the loop stops to ask "am I held?": counted with what the phone had been asked by then.
   const heldChecks = [];
   const waitWhileHeld = device.waitWhileHeld;
@@ -169,6 +169,25 @@ console.log('the hybrid loop:');
   });
   check('"write into the field" goes to the LLM, which types the text', outcome.status === 'completed' && /chose: Write into text field "Label"/.test(llmCalls[0].messages.at(-1).content) && runner.state.typed === 'Gym', `${outcome.status} typed=${runner.state.typed}`);
 }
+{
+  // Held while the decision model was choosing, five steps in a row (a chat whose checks are further apart than the hold).
+  const dir = mkdtempSync(join(tmpdir(), 'hybrid-hold-'));
+  const holdFile = join(dir, 'agent-hold');
+  let n = 0;
+  const swipesWhenHeld = [];
+  const held = (c, { runner }) => { writeFileSync(holdFile, ''); swipesWhenHeld.push(runner.callsTo('/swipeV2').length); setTimeout(() => rmSync(holdFile, { force: true }), 300); return ['scroll_down', 0.9]; };
+  const { outcome, runner, asked } = await hybridRun({
+    chooser: [held, held, held, held, held, ['scroll_down', 0.9], ['done', 0.9]],
+    llm: [{ role: 'assistant', content: '', tool_calls: [toolCall('taskComplete', { summary: 'Scrolled once.' })] }],
+    screen: () => tree(el(`Row ${n++}`, { x: 40, y: 300 })), holdFile, maxSteps: 12,
+  });
+  check('held while choosing, five steps in a row: the task goes on and finishes (a pause is not the phone failing)', outcome.status === 'completed', JSON.stringify(outcome));
+  check('none of the five held scrolls reached the phone; the one chosen after the hold did', runner.callsTo('/swipeV2').length === 1 && swipesWhenHeld.join() === '0,0,0,0,0', `${runner.callsTo('/swipeV2').length} ${swipesWhenHeld.join()}`);
+  const rows = asked.map((a) => JSON.stringify(a.state).match(/Row (\d+)/)?.[1]).filter(Boolean).map(Number);
+  check('after each hold the next choice is made on a fresh look at the screen', rows.length >= 6 && rows.every((r, k) => k === 0 || r > rows[k - 1]), rows.join());
+  rmSync(dir, { recursive: true, force: true });
+}
+
 {
   const { llmCalls, asked } = await hybridRun({
     chooser: [['scroll_down', 0.9], ['scroll_down', 0.9], ['scroll_down', 0.9], ['scroll_down', 0.9], ['done', 0.9]],

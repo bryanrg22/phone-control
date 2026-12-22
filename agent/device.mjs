@@ -33,7 +33,8 @@ export const lostReason = (code) => `automation on the phone stopped answering (
  * @param {string[]} [o.knownApps]  bundle IDs of the installed apps (see keyboardVisible)
  * @param {(call: object) => void} [o.onCall]  told of every request once it is over: { method, path, url, host, port, start, end, status, error }
  */
-// What an action answers when it was not sent because the task was held.
+// What an action answers when it was not sent because the task was held. The error carries code 'HELD':
+// it is not a failure of the phone, and must not be counted as one.
 export const HELD_MESSAGE = 'Not done: the task was paused because nobody was following it in the chat, and the screen may have changed since. Look at the screen again before acting.';
 const HOLD_POLL_MS = 100;
 // The server ends a task nobody follows within 30 s. A hold far longer than that means the server itself is gone
@@ -66,7 +67,7 @@ export function createDevice({ host, port, knownApps = [], onCall = null, holdFi
   }
   /** An action on the phone. Held: it waits, and then is NOT sent, because the screen it was chosen for may be gone. */
   async function act(path, body) {
-    if (isHeld()) { await waitWhileHeld(); throw new Error(HELD_MESSAGE); }
+    if (isHeld()) { await waitWhileHeld(); throw Object.assign(new Error(HELD_MESSAGE), { code: 'HELD' }); }
     return call('POST', path, body);
   }
 

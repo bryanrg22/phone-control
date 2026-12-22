@@ -23,8 +23,9 @@ const AGENT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agent.m
  * @param {(ask, answer) => void} [o.onAsk]   answer a question: answer('Sam Lee')
  * @param {string[]} [o.extraArgs]
  * @param {number} [o.timeoutMs]
+ * @param {object} [o.env]         extra environment for the agent
  */
-export async function runAgent({ runner, model, task = 'Do the thing', maxSteps = 10, askUserTimeoutSec = 300, onAsk = null, extraArgs = [], timeoutMs = 60000 }) {
+export async function runAgent({ runner, model, task = 'Do the thing', maxSteps = 10, askUserTimeoutSec = 300, onAsk = null, extraArgs = [], timeoutMs = 60000, env = {} }) {
   const tmp = mkdtempSync(join(tmpdir(), 'agent-rig-'));
   const state = mkdtempSync(join(tmpdir(), 'agent-rig-state-'));
   const args = buildAgentArgs({
@@ -47,6 +48,7 @@ export async function runAgent({ runner, model, task = 'Do the thing', maxSteps 
         HOME: state, TMPDIR: tmp, PHONE_CONTROL_STATE_DIR: state,
         // Key-shaped (none of these is a key), so the record's scrubbing is exercised.
         ANTHROPIC_API_KEY: `sk-ant-api03-${'TESTKEY0'.repeat(8)}`, ANTHROPIC_BASE_URL: model.url,
+        ...env,
       },
     });
     const feed = (c) => { stdout += c; parser.feed(c); };
